@@ -23,5 +23,19 @@ pub fn build(b: *std.Build) void {
         .linkage = .dynamic,
     });
 
-    b.getInstallStep().dependOn(&b.addInstallArtifact(ext, .{}).step);
+    b.installArtifact(ext);
+
+    const embed = b.addExecutable(.{
+        .name = "embed",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("embed.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "revo", .module = revo_dep.module("revo") },
+            },
+        })
+    });
+
+    b.installArtifact(embed);
 }

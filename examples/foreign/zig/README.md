@@ -1,3 +1,80 @@
+# embedding revo in zig
+
+run:
+
+```sh
+zig build
+./zig-out/bin/embed
+```
+
+## running a simple revo program
+
+let's try to run this revo program:
+
+```revo
+global add = fn(x, y) x + y
+
+add(40, 2)
+```
+
+first we need to create a runtime
+
+```zig
+var runtime = try revo.Runtime.init(allocator, io, args);
+defer runtime.deinit();
+```
+
+we can use it to run revo programs directly
+
+```zig
+const res = try runtime.evalSource("main.rv", revo_code);
+switch (res) {
+    .ok => |val| std.debug.print("Program returned: {d}\n", .{try val.asNum()}),
+    .err => return error.CompilationError,
+}
+```
+
+## compiling to bytecode
+
+it's possible to first compile the program to bytecode and then execute it many times
+
+### example
+
+```zig
+const bytecode = runtime.compile("main.rv", revo_code);
+switch (bytecode) {
+    .ok => |compiled| {
+        defer allocator.free(compiled.instructions);
+        defer allocator.free(compiled.spans);
+
+        const res = try runtime.run("main.rv", compiled);
+        switch (res) {
+            .ok => |val| std.debug.assert((try val.asNum()) == 42),
+            .err => return error.CompilationError,
+        }
+    },
+    .err => return error.CompilationError,
+}
+```
+
+## calling revo function
+
+to call a revo function we need to access the vm and get the function
+but first we need to eval the program to register all functions
+
+### example
+
+```zig
+_ = try runtime.evalSource("main.rv", revo_code);
+
+const add_func = runtime.vm.?.getGlobal("add").?;
+const ret = try runtime.callFunction(add_func, &.{ .numberRaw(1), .numberRaw(2) });
+
+std.debug.print("{d}\n", .{try ret.asNum()});
+```
+
+full example can be found in embed.zig
+
 # zig extensions in revo
 
 run:
