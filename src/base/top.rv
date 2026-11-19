@@ -77,9 +77,6 @@ pub declare hash = fn(val: any) -> number
 #* reads one line from stdin, or until a custom delimiter (?opts: { delimiter: string|:nil|:eof }) *#
 pub declare input = fn(?opts: os.InputOpts...) -> !string
 
-#* runs a subprocess and returns (stdout, stderr) *#
-pub declare system = fn(args: table<string>) -> !{string, string}
-
 #* internal, do not use. the runtime half of `import`, takes a realpath *#
 pub declare __internal_import = fn(path: string) -> any
 pub declare __internal_range = fn(start: number, end: number, step: number) -> function

@@ -1,0 +1,17 @@
+#* child processes *#
+pub declare proc = {
+  #* starts a subprocess with piped stdout and stderr, `cmd` is the program and then its arguments *#
+  start: fn(cmd: table<string>) -> !resource,
+  #*
+    waits for the process to exit and gives back everything it printed
+    code is the exit status, or minus the signal number when it was killed by one
+  *#
+  wait: fn(self: resource) -> !proc.Exit,
+  #* kills a process that was never waited for, and frees it *#
+  __gc: fn(self: resource) -> :ok,
+  Exit: {
+    out: string,
+    err: string,
+    code: number,
+  },
+}

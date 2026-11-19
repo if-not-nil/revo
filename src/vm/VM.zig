@@ -2102,23 +2102,32 @@ fn publishSpawnHandle(self: *VM, base: usize, result_reg: opcode.Register, child
 }
 
 /// a `chan` or `fiber` handle
-pub fn idHandle(self: *VM, module: revo.CoreAtoms, id: usize) RunError!Value {
+pub fn ptrHandle(self: *VM, module: revo.CoreAtoms, ptr: *anyopaque) RunError!Value {
     const mod = (self.builtin_globals.get(module.atomId()) //
         orelse return error.UndefinedVariable).asTable() //
         orelse return error.UndefinedVariable;
 
-    const rid = try self.resources.create(@ptrFromInt(id + 1));
+    const rid = try self.resources.create(ptr);
     (self.resources.get(rid) catch return error.InvalidBytecode).metatable = mod;
     return Value.new.resource(rid);
 }
 
-/// the id inside a handle made by `idHandle` or null
-pub fn handleId(self: *VM, v: Value, module: revo.CoreAtoms) ?usize {
+/// the ptr inside a handle made by `ptrHandle` or null
+pub fn handlePtr(self: *VM, v: Value, module: revo.CoreAtoms) ?*anyopaque {
     const cell = self.resources.get(v.asResource() orelse return null) catch return null;
     const mod = (self.builtin_globals.get(module.atomId()) orelse return null).asTable() orelse return null;
 
     if (cell.metatable != mod) return null;
-    return @intFromPtr(cell.ptr orelse return null) - 1;
+    return cell.ptr;
+}
+
+pub fn idHandle(self: *VM, module: revo.CoreAtoms, id: usize) RunError!Value {
+    return self.ptrHandle(module, @ptrFromInt(id + 1));
+}
+
+/// the id inside a handle made by `idHandle` or null
+pub fn handleId(self: *VM, v: Value, module: revo.CoreAtoms) ?usize {
+    return @intFromPtr(self.handlePtr(v, module) orelse return null) - 1;
 }
 
 /// run closure `func_id` with no args on a new, enqueued fiber

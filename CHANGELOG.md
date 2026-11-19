@@ -41,6 +41,10 @@ most breaking change yet
     - lsp hover shows record field values: `t: {name: string = "me"}`
       for table literals instead of just the shape
 
+- `proc`, for running other programs
+  `proc.start({"ls", "-l"})?:wait()?` gives you `{out, err, code}`
+  , and a nonzero exit is a `code`, rather than an error
+  a process you didnt wait for gets killed when its handle is collected (`__gc` on a handles metatable)
 - `revo fmt`, the simple standard formatter
 
 - new imports!

@@ -113,7 +113,6 @@ pub const os_module_impls: []const specs.Impl = &.{
 
 pub const os_impls: []const specs.Impl = &.{
     .{ .name = "input", .f = gatedVariadic(revo.default_caps.io, &[_]host.ParamType{}, input) },
-    .{ .name = "system", .f = gated(revo.default_caps.io, &[_]host.ParamType{.table}, system_) },
     .{ .name = "__internal_range", .f = host.define(&[_]host.ParamType{ .number, .number, .number }, @import("iter.zig").range_fn) },
     .{ .name = "__internal_import", .f = gated(revo.default_caps.io, &[_]host.ParamType{.string}, internal_import) },
     .{ .name = "__internal_native", .f = if (revo.is_freestanding) host.defineStub(&.{.string}) else host.define(&.{.string}, internal_native) },
@@ -520,70 +519,6 @@ pub fn panic_(args: []const Value, vm: *VM) !host.HostResult {
     }
     try vm.setPanicMessage(buf.written());
     return .other("panic");
-}
-
-/// abnormal `system` exit as `{:err, {:NonZeroExit, code}}`
-/// , keeps the numeric status so scripts can match on it
-fn exitStatusErr(vm: *VM, code: u8) !host.HostResult {
-    const tag = try vm.internAtom("NonZeroExit");
-    const detail = try vm.tableOfSlice(&[_]Value{ Value.new.atom(tag), Value.new.num(code) });
-    return host.HostResult.errValue(vm, detail);
-}
-
-pub fn system_(tbl: []const Value, vm: *VM) !host.HostResult {
-    const args = tbl[0].asTable().?;
-    const table = try vm.tables.get(args);
-
-    if (table.array.items.len == 0) return host.HostResult.Err(vm, "EmptyArgs");
-
-    var argv = try vm.runtime.alloc.alloc([]const u8, table.array.items.len);
-    defer vm.runtime.alloc.free(argv);
-
-    var n: usize = 0;
-    defer for (argv[0..n]) |arg| vm.runtime.alloc.free(arg);
-
-    for (table.array.items, 0..) |arg, i| {
-        const sid = arg.asString() orelse return .errType(0, "table of strings", typeof(arg, vm));
-        argv[i] = try vm.runtime.alloc.dupe(u8, vm.stringValue(sid));
-        n += 1;
-    }
-
-    var proc = try std.process.spawn(vm.runtime.io, .{
-        .argv = argv,
-        .stdout = .pipe,
-        .stderr = .pipe,
-    });
-    defer proc.kill(vm.runtime.io);
-
-    // drain stdout and stderr concurrently: reading one pipe to EOF while the
-    // child blocks writing the other (full pipe buffer) would deadlock
-    var mr_buf: std.Io.File.MultiReader.Buffer(2) = undefined;
-    var multi_reader: std.Io.File.MultiReader = undefined;
-    multi_reader.init(vm.runtime.alloc, vm.runtime.io, mr_buf.toStreams(), &.{ proc.stdout.?, proc.stderr.? });
-    defer multi_reader.deinit();
-
-    const depth = revo.vm.dispatch.gilDropForBlocking(vm);
-    errdefer revo.vm.dispatch.gilTakeAfterBlocking(vm, depth);
-
-    try multi_reader.fillRemaining(.none);
-
-    const term = try proc.wait(vm.runtime.io);
-
-    revo.vm.dispatch.gilTakeAfterBlocking(vm, depth);
-
-    const so = try vm.adoptValueString(try multi_reader.toOwnedSlice(0));
-    const se = try vm.adoptValueString(try multi_reader.toOwnedSlice(1));
-    switch (term) {
-        .exited => |code| if (code == 0) {
-            const res = try vm.tableOfSlice(&[_]Value{ so, se });
-            return .Ok(vm, res);
-        } else {
-            return exitStatusErr(vm, code);
-        },
-        // no numeric status to report here, the atoms say what happened
-        .signal, .stopped => return host.HostResult.Err(vm, "Signaled"),
-        .unknown => return host.HostResult.Err(vm, "UnknownExit"),
-    }
 }
 
 pub fn input(args: []const Value, vm: *VM) !host.HostResult {

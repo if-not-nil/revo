@@ -79,6 +79,7 @@ pub const CoreAtoms = enum(usize) {
     loop,
     fiber,
     __gc,
+    proc,
 
     pub const lastFalse = @backingInt(@This().false);
 

@@ -31,7 +31,7 @@ const splash_texts = [_][]const u8{
     "used to be the first language on earth",
     "try :h [function_name] or :h [any_variable]",
     "on course to have a negative amount of dependencies by 2030",
-    "try running system({'rm', '-rf'})",
+    "try running proc.start({'rm', '-rf'})",
     "it ain't thinkin' if you ain't drinkin'",
     "soon available as an npm package",
     "must have 10 years of expert prompt engineering experience to use",

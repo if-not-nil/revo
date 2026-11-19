@@ -40,6 +40,7 @@ pub const Group = struct {
 pub const groups: []const Group = &.{
     Group.init("top", @embedFile("top.rv"), &.{ @import("root.zig").root_impls, @import("root.zig").os_impls }),
     Group.init("os", @embedFile("os.rv"), &.{ @import("root.zig").os_module_impls, @import("fs.zig").impls }),
+    Group.init("proc", @embedFile("proc.rv"), &.{@import("proc.zig").impls}),
     Group.init("chan", @embedFile("chan.rv"), &.{@import("root.zig").chan_impls}),
     Group.init("fiber", @embedFile("fiber.rv"), &.{@import("root.zig").fiber_impls}),
     Group.init("ffi", @embedFile("ffi.rv"), &.{if (ffi_on) @import("ffi_lib.zig").impls else &.{}}),
@@ -239,6 +240,7 @@ fn dropDisabledModules(alloc: std.mem.Allocator, specs: []FnSpec) ![]FnSpec {
             ((std.mem.eql(u8, s.head.module.?, "ffi") and !ffi_on) or
                 (std.mem.eql(u8, s.head.module.?, "http") and !http_on) or
                 (std.mem.eql(u8, s.head.module.?, "file") and !fs_on) or
+                (std.mem.eql(u8, s.head.module.?, "proc") and !fs_on) or
                 (std.mem.eql(u8, s.head.module.?, "os") and !fs_on and os_fs_fns.has(s.name)) or
                 (std.mem.eql(u8, s.head.module.?, "net") and !net_on) or
                 (std.mem.eql(u8, s.head.module.?, "socket") and !net_on));
@@ -867,7 +869,9 @@ pub fn registerAll(
             const table_id = try vm.ensureModule(entry.key_ptr.*);
             var has_meta = false;
             for (entry.value_ptr.items) |f| {
-                if (f.atom != null) {
+                // `__gc` is read straight off a handles metatable
+                // , which is the module itself
+                if (f.atom != null and f.atom.? != .__gc) {
                     has_meta = true;
                 } else {
                     try vm.putField(table_id, f.name, Value.new.function(f.fn_id));
