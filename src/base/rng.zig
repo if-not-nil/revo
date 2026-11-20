@@ -4,102 +4,108 @@ const specs = @import("specs.zig");
 const std = @import("std");
 const testing = revo.lang.test_helpers;
 
-const Args = root.host.ArgTypes;
+const host = root.host;
 const Value = revo.Value;
 const VM = revo.VM;
-const HostResult = root.host.HostResult;
+const HostResult = host.HostResult;
 
-pub const Impl = struct {
-    pub fn set_seed(vm: *VM, raw_arg: Args.number) !HostResult {
-        const new_seed: u64 = root.host.numToInt(u64, raw_arg) orelse return .errType(0, "non-negative integer", root.typeof(Value.new.num(raw_arg), vm));
-        vm.runtime.prng = std.Random.DefaultPrng.init(new_seed);
-        return .data(Value.new.nil());
-    }
+const Prng = std.Random.DefaultPrng;
 
-    pub fn revert_seed(vm: *VM) !HostResult {
-        vm.runtime.prng = null;
-        return .data(Value.new.nil());
-    }
-
-    pub fn rand(vm: *VM, raw_arg: Args.number) !HostResult {
-        const upper_bound: isize = root.host.numToInt(isize, raw_arg) orelse return .errType(0, "integer num", root.typeof(Value.new.num(raw_arg), vm));
-        return .data(Value.new.num(randomNumber(isize, vm, 0, upper_bound)));
-    }
-
-    pub fn range(vm: *VM, raw_lower: Args.number, raw_upper: Args.number) !HostResult {
-        const lower_bound: isize = root.host.numToInt(isize, raw_lower) orelse return .errType(0, "integer num", root.typeof(Value.new.num(raw_lower), vm));
-        const upper_bound: isize = root.host.numToInt(isize, raw_upper) orelse return .errType(1, "integer num", root.typeof(Value.new.num(raw_upper), vm));
-        const result = if (lower_bound < upper_bound)
-            randomNumber(isize, vm, lower_bound, upper_bound)
-        else
-            randomNumber(isize, vm, upper_bound, lower_bound);
-        return .data(Value.new.num(result));
-    }
-
-    pub fn rand_float(vm: *VM) !HostResult {
-        return .data(Value.new.num(randomNumber(f64, vm, 0.0, 1.0)));
-    }
-
-    pub fn choice(vm: *VM, self: Args.table) !HostResult {
-        const table = try vm.tables.get(@backingInt(self));
-        if (table.array.items.len > 0) {
-            const idx = randomNumber(usize, vm, 0, table.array.items.len - 1);
-            return .data(table.array.items[idx]);
-        } else {
-            return .data(Value.new.nil());
-        }
-    }
+pub const impls: []const specs.Impl = &.{
+    .{ .name = "__call", .f = host.defineVariadic(&.{.any}, new) },
+    .{ .name = "int", .f = host.defineVariadic(&.{ .resource, .number }, int) },
+    .{ .name = "float", .f = host.define(&.{.resource}, float) },
+    .{ .name = "pick", .f = host.define(&.{ .resource, .table }, pick) },
+    .{ .name = "__gc", .f = host.define(&.{.resource}, gc) },
 };
 
-pub const impls: []const specs.Impl = root.host.impls(Impl).val;
-
-fn randomNumber(comptime T: type, vm: *VM, lowerBound: T, upperBound: T) T {
-    if (vm.runtime.prng == null) {
-        const time_seed: u64 = @intCast(std.Io.Clock.awake.now(vm.runtime.io).toNanoseconds());
-        vm.runtime.prng = std.Random.DefaultPrng.init(time_seed);
-    }
-    var random = vm.runtime.prng.?.random();
-    return switch (@typeInfo(T)) {
-        .int => random.intRangeAtMost(T, lowerBound, upperBound),
-        .float => random.float(T),
-        else => unreachable,
-    };
+fn prngOf(v: Value, vm: *VM) ?*Prng {
+    return @ptrCast(@alignCast(vm.handlePtr(v, .rng) orelse return null));
 }
 
-test "getting random element from table" {
-    try testing.topNumber(
-        \\ rng.set_seed(2226)
-        \\ const elem = rng.choice({1, 2, 3})
-        \\ elem
-    , 3);
+fn new(args: []const Value, vm: *VM) !HostResult {
+    if (args.len > 2) return .errArity(args.len - 1, 1);
+    const seed: u64 = if (args.len == 2)
+        host.numToInt(u64, args[1].asNumOpt() orelse return .errType(0, "number", root.typeof(args[1], vm))) orelse
+            return .errType(0, "non-negative integer", root.typeof(args[1], vm))
+    else
+        @intCast(std.Io.Clock.awake.now(vm.runtime.io).toNanoseconds());
+
+    const p = try vm.runtime.alloc.create(Prng);
+    errdefer vm.runtime.alloc.destroy(p);
+    p.* = Prng.init(seed);
+    return .data(try vm.ptrHandle(.rng, p));
 }
 
-test "nil from a table with only named members" {
+fn int(args: []const Value, vm: *VM) !HostResult {
+    const p = prngOf(args[0], vm) orelse return .errType(0, "rng", root.typeof(args[0], vm));
+    if (args.len > 3) return .errArity(args.len - 1, 2);
+
+    const a = host.numToInt(isize, args[1].asNumOpt().?) orelse return .errType(1, "integer", "number");
+    const b: isize = if (args.len == 3)
+        host.numToInt(isize, args[2].asNumOpt() orelse return .errType(2, "number", root.typeof(args[2], vm))) orelse
+            return .errType(2, "integer", "number")
+    else
+        0;
+
+    return .data(Value.new.num(p.random().intRangeAtMost(isize, @min(a, b), @max(a, b))));
+}
+
+fn float(args: []const Value, vm: *VM) !HostResult {
+    const p = prngOf(args[0], vm) orelse return .errType(0, "rng", root.typeof(args[0], vm));
+    return .data(Value.new.num(p.random().float(f64)));
+}
+
+fn pick(args: []const Value, vm: *VM) !HostResult {
+    const p = prngOf(args[0], vm) orelse return .errType(0, "rng", root.typeof(args[0], vm));
+    const items = (try vm.tables.get(args[1].asTable().?)).array.items;
+    if (items.len == 0) return .data(Value.new.nil());
+    return .data(items[p.random().uintLessThan(usize, items.len)]);
+}
+
+/// reads the cell directly, since at vm teardown the module lookup is already gone
+fn gc(args: []const Value, vm: *VM) !HostResult {
+    const cell = vm.resources.get(args[0].asResource().?) catch return .data(Value.new.core(.ok));
+    const p: *Prng = @ptrCast(@alignCast(cell.ptr orelse return .data(Value.new.core(.ok))));
+    vm.runtime.alloc.destroy(p);
+    cell.ptr = null;
+    return .data(Value.new.core(.ok));
+}
+
+test "a seeded rng repeats itself" {
     try testing.topTrue(
-        \\ let t = {"hi" = 1, "bye" = 2}
-        \\ let result = :true
-        \\
-        \\ for _ in 0..100 
-        \\   result = result and rng.choice(t) == :nil
-        \\
-        \\ result
+        \\ const a = rng(2226)
+        \\ const b = rng(2226)
+        \\ let same = :true
+        \\ for _ in 0..20 do same = same and a:int(100) == b:int(100) end
+        \\ same
     );
 }
 
-test "seed setting and resetting" {
+test "rng int stays in bounds" {
     try testing.topTrue(
-        \\ rng.set_seed(2226)
-        \\ let x_total = 0 
-        \\
-        \\ for x in 0..10 
-        \\   x_total += rng.rand(x)
-        \\
-        \\ rng.set_seed(7)
-        \\ let y_total = 0
-        \\
-        \\ for y in 0..10
-        \\   y_total += rng.rand(y)
-        \\
-        \\ x_total == 16 and y_total == 24
+        \\ const r = rng(7)
+        \\ let ok = :true
+        \\ for _ in 0..200 do
+        \\   const x = r:int(3, 5)
+        \\   const y = r:int(4)
+        \\   ok = ok and x >= 3 and x <= 5 and y >= 0 and y <= 4
+        \\ end
+        \\ ok
+    );
+}
+
+test "rng float is in [0, 1)" {
+    try testing.topTrue(
+        \\ const r = rng()
+        \\ const f = r:float()
+        \\ f >= 0 and f < 1
+    );
+}
+
+test "rng pick ignores named members" {
+    try testing.topTrue(
+        \\ const r = rng(1)
+        \\ r:pick({"hi" = 1, "bye" = 2}) == :nil and r:pick({5}) == 5
     );
 }

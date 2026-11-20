@@ -58,10 +58,6 @@ pub const Runtime = struct {
     /// arena backing diag_alloc; null when not arena-backed
     diag_arena: ?*std.heap.ArenaAllocator = null,
 
-    /// lazily time-seeded prng for the rng baselib; per-vm so equal-ns calls
-    /// advance one stream instead of re-seeding identical generators
-    prng: ?std.Random.DefaultPrng = null,
-
     input_buf: [4096]u8 = undefined,
     input_buf_len: usize = 0,
 

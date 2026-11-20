@@ -40,15 +40,15 @@ end
 fn warn_study(title: string, code: string) do
   heading(title)
 
-  const started = proc.start({"revo", "-e", code})
-  if (started[0] != :ok) return print("(skipped: `revo` is not on PATH)")
-
-  const ran = started[1]:wait()
-  if (ran[0] != :ok) return print("(failed)")
-
-  const err = ran[1].err
-  if (err:trim():len() == 0) return print("(no warning; is `revo` on PATH the same build?)")
-  print(err:trim())
+  match proc.start({"revo", "-e", code})
+  | {:ok, p} => do
+    const err = p:wait()?.err
+    if (err:trim():len() == 0)
+      print("(no warning; is `revo` on PATH the same build?)")
+    else print(err:trim())
+  end
+  | {:err, _} =>
+    print("(skipped: `revo` is not on PATH)")
 end
 
 

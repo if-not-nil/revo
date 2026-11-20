@@ -131,7 +131,7 @@ pub const Impl = struct {
         return HostResult.Ok(vm, try wrapConnectedSocket(vm, handle));
     }
 
-    pub fn send(vm: *VM, self: Args.table, data: Args.string) !HostResult {
+    pub fn write(vm: *VM, self: Args.table, data: Args.string) !HostResult {
         if (!vm.runtime.caps.sockets) return error.OsNotSupported;
         const socket_data = Value.new.table(@backingInt(self));
         const message = vm.stringValue(@backingInt(data));
@@ -171,7 +171,7 @@ pub const Impl = struct {
         return .parked();
     }
 
-    pub fn recv(vm: *VM, self: Args.table, opts: Args.table) !HostResult {
+    pub fn read(vm: *VM, self: Args.table, opts: Args.table) !HostResult {
         if (!vm.runtime.caps.sockets) return error.OsNotSupported;
         const socket_data = Value.new.table(@backingInt(self));
         const opts_data = Value.new.table(@backingInt(opts));
@@ -184,7 +184,7 @@ pub const Impl = struct {
             .server => return HostResult.Err(vm, "CannotRecvOnServer"),
         };
 
-        var parsed = parseRecvOptions(opts_data, vm) catch return .errType(1, "recv opts table", root.typeof(opts_data, vm));
+        var parsed = parseRecvOptions(opts_data, vm) catch return .errType(1, "read opts table", root.typeof(opts_data, vm));
         parsed.entry_ptr = entry_ptr;
 
         const handle = stream.socket.socket.handle;
@@ -712,7 +712,7 @@ fn findWaiter(vm: *VM, snap: *const Scheduler.WaitEntry) ?usize {
     return null;
 }
 
-/// tags the table (__is_server, __entry_ptr, socket __index) and closes it
+/// tags the table (__is_server, __entry_ptr, net __index) and closes it
 /// , through a finalizer when swept
 pub fn wrapSocket(vm: *VM, entry_ptr: *SocketEntry, is_server: bool) !Value {
     const sock_table = try vm.tables.create();
@@ -732,7 +732,7 @@ pub fn wrapSocket(vm: *VM, entry_ptr: *SocketEntry, is_server: bool) !Value {
 
     const metatable = try vm.tables.create();
     var mt = try vm.tables.get(metatable);
-    const socket_module_data = vm.user_globals.get(revo.CoreAtoms.socket.atomId()) orelse
+    const socket_module_data = vm.user_globals.get(try vm.internAtom("net")) orelse
         return error.SocketModuleNotFound;
 
     const socket_module = try vm.tables.get(socket_module_data.asTable().?);

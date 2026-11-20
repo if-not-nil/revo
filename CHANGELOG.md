@@ -41,6 +41,9 @@ most breaking change yet
     - lsp hover shows record field values: `t: {name: string = "me"}`
       for table literals instead of just the shape
 
+- `rng(?seed)` makes a generator with its own state, with `int`, `float` and `pick` on it
+  so that fibers cant fuck up eachother's seeds anymore
+- `handle?`, `resource?` and `opaque?` are gone
 - `proc`, for running other programs
   `proc.start({"ls", "-l"})?:wait()?` gives you `{out, err, code}`
   , and a nonzero exit is a `code`, rather than an error

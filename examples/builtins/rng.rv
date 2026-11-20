@@ -1,27 +1,18 @@
-# `rng.rand` returns a random integer in the range [0, upper_bound]
-print("rng.rand(10) = #{rng.rand(10)}")
+# `rng()` makes a generator seeded from the clock
+const r = rng()
 
-# `rng.rand_float` returns a random float between 0 and 1
-print("rng.rand_float() = #{rng.rand_float()}")
+# `r:int(10)` is a random integer in [0, 10], `r:int(4, 12)` one in [4, 12]
+print("r:int(10) = #{r:int(10)}")
+print("r:int(4, 12) = #{r:int(4, 12)}")
 
-# `rng.range` returns a random integer in the range [lower_bound, upper_bound]
-print("rng.range(4, 12) = #{rng.range(4, 12)}")
+# `r:float()` is a random float in [0, 1)
+print("r:float() = #{r:float()}")
 
-# `rng.choice` returns a random element from the given table
-# Excluding named fields, so something like `rng.choice({"hi" = 1, "bye" = 2})` will always return `:nil`.
-print("rng.choice({1, 2, 3, 'hi', :false}) = #{rng.choice({1, 2, 3, 'hi', :false})}")
+# `r:pick` gives a random element of the array part, so `r:pick({"hi" = 1})` is `:nil`
+print("r:pick({1, 2, 3, 'hi', :false}) = #{r:pick({1, 2, 3, 'hi', :false})}")
 
-print("\n --- set_seed(2226) -----")
-# `rng.set_seed` statically sets the seed of the number generator
-rng.set_seed(2226)
-
-# This will produce the same sequence of numbers every time
+print("\n --- rng(2226) -----")
+# a fixed seed gives the same sequence every time
+const seeded = rng(2226)
 for _ in 0..7
-  print(rng.rand(10))
-
-rng.revert_seed()  # Reverts the current seed back to being set to the current time
-
-print("\n --- revert_seed -----")
-# The sequence is now dependent on the current time again
-for _ in 0..7
-  print(rng.rand(10))
+  print(seeded:int(10))

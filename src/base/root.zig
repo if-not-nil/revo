@@ -774,6 +774,8 @@ pub fn callUnaryMetamethod(mm: Value, val: Value, vm: *VM) host.HostResult {
 // type utils
 pub fn registerTypePredicates(vm: *VM) !void {
     inline for (@typeInfo(revo.memory.ValueTag).@"enum".field_names) |field_name| {
+        // you can't tell a resource from an opaque in revo, so both are `handle?`
+        if (comptime std.mem.eql(u8, field_name, "resource") or std.mem.eql(u8, field_name, "opaque")) continue;
         const func = struct {
             fn is_of(args: []const Value, _: *VM) !host.HostResult {
                 for (args) |arg| {
@@ -793,6 +795,16 @@ pub fn registerTypePredicates(vm: *VM) !void {
         try vm.user_globals.put(atom, val);
         try vm.builtin_globals.put(atom, val);
     }
+
+    const handle_id = try vm.callable.create(.{ .host = host.define(&[1]host.ParamType{.any}, struct {
+        fn is_handle(args: []const Value, _: *VM) !host.HostResult {
+            for (args) |arg| if (arg.tag() != .resource and arg.tag() != .@"opaque") return ._bool(false);
+            return ._bool(true);
+        }
+    }.is_handle) });
+    const handle_atom = try vm.internAtom("handle?");
+    try vm.user_globals.put(handle_atom, Value.new.function(handle_id));
+    try vm.builtin_globals.put(handle_atom, Value.new.function(handle_id));
 }
 
 test "type predicates" {
@@ -801,6 +813,8 @@ test "type predicates" {
     try testing.topTrue("table?({})");
     try testing.topTrue("atom?(:ok)");
     try testing.topTrue("function?(fn() 42)");
+    try testing.topTrue("handle?(chan())");
+    try testing.topFalse("handle?({})");
 }
 
 test "debug_info() links its nested flags table without a stale pointer" {

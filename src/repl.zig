@@ -621,9 +621,9 @@ test "repl parked metamethod resumes with correct result" {
     try std.testing.expect(std.mem.find(u8, env.out.written(), "42") != null);
 }
 
-// closing a socket while a fiber parked on recv must wake it with error
+// closing a socket while a fiber parked on read must wake it with error
 // , instead of dispatching on_ready against freed SocketEntry
-test "repl closing a socket wakes a parked recv with SocketClosed" {
+test "repl closing a socket wakes a parked read with SocketClosed" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
@@ -636,7 +636,7 @@ test "repl closing a socket wakes a parked recv with SocketClosed" {
         \\ const results = chan()
         \\
         \\ spawn (fn() do
-        \\   const r = client:recv({ mode = :read_some, max_bytes = 1024 })
+        \\   const r = client:read({ mode = :read_some, max_bytes = 1024 })
         \\   results:send(r)
         \\ end)()
         \\

@@ -12,8 +12,8 @@ let data = {}
 
 fn handle(client) do
   loop do
-    client:send(">> ")
-    let msg = client:recv({mode = :read_line})?:trim():split(" ")
+    client:write(">> ")
+    let msg = client:read({mode = :read_line})?:trim():split(" ")
 
     msg = match msg[0]
     | "ping" => "pong"
@@ -48,7 +48,7 @@ fn handle(client) do
     end
     | x => "unrecognized " ~ msg[1..]
 
-    client:send(msg ~ "\r\n")?
+    client:write(msg ~ "\r\n")?
   end
   client:close()?
 end

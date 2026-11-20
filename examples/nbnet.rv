@@ -13,26 +13,26 @@ fn serve(peer, counter) do
   while :true do
     # send a prompt; if the socket is not writable yet, this fiber parks here
     # and resumes after the runtime gets a writable event for this fd.
-    peer:send("$ ")?
+    peer:write("$ ")?
 
     # wait for one full line; read_line keeps appending chunks until it sees "\n".
-    match peer:recv({mode = :read_line})
+    match peer:read({mode = :read_line})
     | {:ok, "x"} => do
       # send a final message, then close the socket so future IO becomes
       # SocketClosed instead of reusing a dead fd.
-      peer:send("goodbye\n")?
+      peer:write("goodbye\n")?
       peer:close()?
       return :nil
     end
     | {:ok, "ping"} => do
       counter = counter + 1
       # send the current counter back to the client
-      peer:send("pong #{counter}\n")?
+      peer:write("pong #{counter}\n")?
     end
     | {:ok, line} => do
       # echo any other line back to the same peer
       print("< #{line:p}")
-      peer:send("#{line}\n")?
+      peer:write("#{line}\n")?
     end
     | {:err, :SocketClosed} => do
       # the other side hung up, so just close our handle and stop this fiber.

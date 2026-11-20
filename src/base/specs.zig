@@ -242,8 +242,7 @@ fn dropDisabledModules(alloc: std.mem.Allocator, specs: []FnSpec) ![]FnSpec {
                 (std.mem.eql(u8, s.head.module.?, "file") and !fs_on) or
                 (std.mem.eql(u8, s.head.module.?, "proc") and !fs_on) or
                 (std.mem.eql(u8, s.head.module.?, "os") and !fs_on and os_fs_fns.has(s.name)) or
-                (std.mem.eql(u8, s.head.module.?, "net") and !net_on) or
-                (std.mem.eql(u8, s.head.module.?, "socket") and !net_on));
+                (std.mem.eql(u8, s.head.module.?, "net") and !net_on));
         if (disabled) {
             s.deinit(alloc);
             continue;

@@ -1,15 +1,16 @@
-#* pseudo-random numbers with a settable seed *#
+#*
+  pseudo-random numbers
+  `rng(?seed)` makes a generator with its own state
+*#
 pub declare rng = {
-  #* Statically sets the seed used for generation of pseudo-random numbers. *#
-  set_seed: fn(seed: number),
-  #* Reverts seed back to using the current time at the time of generation. *#
-  revert_seed: fn(),
-  #* Returns a random integer in the range [0, upper_bound] *#
-  rand: fn(upper_bound: number) -> number,
-  #* Returns a random integer in the range [lower_bound, upper_bound] *#
-  range: fn(lower_bound: number, upper_bound: number) -> number,
-  #* Returns a random float in the range [0, 1] *#
-  rand_float: fn() -> number,
-  #* Returns a random element from a table, or :nil if empty (note: this function *ignores* key value pairs.) *#
-  choice: fn<T>(input: table<T>) -> T | :nil,
+  #* makes an generator seeded from the clock unless you pass a seed *#
+  __call: fn(?seed: number) -> resource,
+  #* a random integer in [0, a], or in [a, b] when you pass both *#
+  int: fn(self: resource, a: number, ?b: number) -> number,
+  #* a random float in [0, 1) *#
+  float: fn(self: resource) -> number,
+  #* a random element from the array part of a table, or :nil when it's empty *#
+  pick: fn<T>(self: resource, from: table<T>) -> T | :nil,
+  #* frees the generator *#
+  __gc: fn(self: resource) -> :ok,
 }
