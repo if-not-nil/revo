@@ -2160,6 +2160,65 @@ pub fn spawnClosure(self: *VM, func_id: mem.FunctionID) !FiberID {
     return child_id;
 }
 
+/// run func_id with args on a new enqueued fiber from host code
+pub fn spawnCall(self: *VM, func_id: mem.FunctionID, args: []const Value) !FiberID {
+    const parent = self.currentFiber();
+    switch ((try self.functionFast(func_id)).*) {
+        .closure => |closure| {
+            if (closure.arity != root.callable.VARIADIC and
+                (args.len < closure.arity or args.len > closure.total_arity))
+                return error.WrongArity;
+
+            const program = if (self.callable.segments.items.len > closure.segment_id)
+                self.callable.segments.items[closure.segment_id]
+            else
+                parent.program;
+
+            const child_id = try self.reuseSpawnFiber(parent, program, @max(closure.register_count, args.len));
+            const child = self.sched.fibers.items[child_id];
+            @memcpy(child.registers[0..args.len], args);
+
+            try child.frames.append(self.runtime.alloc, .{
+                .return_addr = @intCast(child.program.len),
+                .base = 0,
+                .program = child.program,
+                .call_site_pc = null,
+                .result_register = 0,
+                .register_count = closure.register_count,
+                .closure_id = try self.detachClosureForFiber(func_id),
+            });
+
+            child.top_base = 0;
+            child.pc = closure.addr;
+            try self.sched.enqueueRunnable(child_id);
+            return child_id;
+        },
+        .host, .c_function => {
+            const need = args.len + 1;
+            const child_id = try self.reuseSpawnFiber(parent, &.{}, need);
+            const child = self.sched.fibers.items[child_id];
+            child.registers[0] = Value.new.function(func_id);
+            @memcpy(child.registers[1..need], args);
+
+            try child.frames.append(self.runtime.alloc, .{
+                .return_addr = 0,
+                .base = 0,
+                .program = &.{},
+                .call_site_pc = null,
+                .result_register = 0,
+                .register_count = @min(need, std.math.maxInt(root.callable.RegisterCount)),
+                .closure_id = func_id,
+            });
+
+            child.top_base = 0;
+            child.pc = 0;
+            child.pending_host = .{ .run = .{ .func = func_id, .argc = @intCast(args.len) } };
+            try self.sched.enqueueRunnable(child_id);
+            return child_id;
+        },
+    }
+}
+
 /// start a fiber and hand back its handle; __call tables pass self first
 pub inline fn spawnRegister(
     self: *VM,

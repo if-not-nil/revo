@@ -237,6 +237,8 @@ pub const WaitEntry = struct {
     on_deinit: ?IoDeinitFn = null,
     /// bumps per park, tells apart fd reuse across close/reopen
     generation: u64 = 0,
+    /// monotonic ns after which the wait gives up with :Timeout, 0 is dont
+    deadline_ns: u64 = 0,
 };
 
 ///
@@ -310,6 +312,7 @@ pub fn parkCurrentForIo(
     token: usize,
     on_ready: IoReadyFn,
     on_deinit: ?IoDeinitFn,
+    deadline_ns: u64,
 ) !void {
     self.mutex.lock();
     defer self.mutex.unlock();
@@ -322,6 +325,7 @@ pub fn parkCurrentForIo(
         .on_ready = on_ready,
         .on_deinit = on_deinit,
         .generation = self.io_generation,
+        .deadline_ns = deadline_ns,
     });
     self.parkFiberLocked(self.currentID(), .{ .io = .{ .wait_id = wait_id } }, null);
 }

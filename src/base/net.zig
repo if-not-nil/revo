@@ -1,396 +1,657 @@
 //!
-//! nonblocking tcp sockets parked on the schedulers io poll
+//! nonblocking tcp and udp sockets parked on the schedulers io poll
 //!
-//! ~ every socket is nonblocking and close-on-exec
-//! ~ calls that would block instead park the current fiber with `parkCurrentForIo`
+//! ~ a socket is a resource with `net` as its metatable, and `__gc` closes it
+//! ~ every fd is nonblocking and close-on-exec
+//! ~ calls that would block park the current fiber with `parkCurrentForIo`
 //!   and return `.parked()`:
 //!   ~ `connect` waits for writability
-//!   ~ `accept` and `recv` for readability
-//!   ~ `send` for writability
+//!   ~ `accept`, `read`, `chunk`, `read_line` and `recv_from` for readability
+//!   ~ `write` and `send_to` for writability
+//! ~ `?{timeout = ms}` puts a deadline on the waiter, `pollIoWaiters` expires it
+//!   with `{:err, :Timeout}`
 //! ~ the scheduler's `pollIoWaiters` runs the blocking `poll` without the gil
 //!   , then replays each ready fd through its `on[Something]Ready` callback
 //!
 
 const builtin = @import("builtin");
 const std = @import("std");
+const posix = std.posix;
 
 const revo = @import("../root.zig");
 const Scheduler = revo.vm.Scheduler;
 const Value = revo.Value;
 const VM = revo.VM;
-const metatable_mod = @import("metatable.zig");
 const root = @import("root.zig");
 const specs = @import("specs.zig");
-const HostResult = root.host.HostResult;
-const Args = root.host.ArgTypes;
+const host = root.host;
+const HostResult = host.HostResult;
 
-pub const Impl = struct {
-    pub fn connect(vm: *VM, host: Args.string, port: Args.number) !HostResult {
-        const host_str = vm.stringValue(@backingInt(host));
-        const port_int: u16 = root.host.numToInt(u16, port) orelse
-            return .errType(1, "port number 0..65535", root.typeof(Value.new.num(port), vm));
+pub const Kind = enum { stream, server, udp };
 
-        const host_to_use = if (std.mem.eql(u8, host_str, "localhost")) "127.0.0.1" else host_str;
-        const addr = std.Io.net.IpAddress.parseIp4(host_to_use, port_int) catch |err| {
-            return HostResult.Err(vm, @errorName(err));
-        };
-
-        if (vm.runtime.caps.threads) {
-            const ip4 = switch (addr) {
-                .ip4 => |a| a,
-                .ip6 => return HostResult.Err(vm, "AddressFamilyUnsupported"),
-            };
-
-            const sock_fd = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
-            if (sock_fd < 0) return HostResult.Err(vm, "SocketSetupFailed");
-            setSocketFlags(sock_fd) catch {
-                _ = std.c.close(sock_fd);
-                return HostResult.Err(vm, "SocketSetupFailed");
-            };
-
-            var sock_addr: std.posix.sockaddr.in = .{
-                .port = std.mem.nativeToBig(u16, ip4.port),
-                .addr = std.mem.bigToNative(u32, //
-                    @as(u32, ip4.bytes[0]) << 24 |
-                        @as(u32, ip4.bytes[1]) << 16 |
-                        @as(u32, ip4.bytes[2]) << 8 |
-                        ip4.bytes[3]),
-            };
-
-            const status = std.c.connect(sock_fd, @ptrCast(&sock_addr), @sizeOf(std.posix.sockaddr.in));
-            switch (std.posix.errno(status)) {
-                .SUCCESS => return HostResult.Ok(vm, try wrapConnectedSocket(vm, sock_fd)),
-                .INPROGRESS, .AGAIN => {
-                    try vm.sched.parkCurrentForIo(
-                        @intCast(sock_fd),
-                        .write,
-                        0,
-                        onConnectReady,
-                        null,
-                    );
-                    return .parked();
-                },
-                else => |err| {
-                    _ = std.c.close(sock_fd);
-                    return HostResult.Err(vm, @tagName(err));
-                },
-            }
-        }
-
-        const stream = addr.connect(vm.runtime.io, .{
-            .mode = std.Io.net.Socket.Mode.stream,
-            .protocol = std.Io.net.Protocol.tcp,
-        }) catch |err| {
-            return HostResult.Err(vm, @errorName(err));
-        };
-
-        setSocketFlags(stream.socket.handle) catch |err| {
-            stream.close(vm.runtime.io);
-            return HostResult.Err(vm, @errorName(err));
-        };
-
-        const entry_ptr = try vm.runtime.alloc.create(SocketEntry);
-        entry_ptr.* = .{ .stream = .{ .socket = stream } };
-
-        return HostResult.Ok(vm, try wrapSocket(vm, entry_ptr, false));
-    }
-
-    pub fn accept(vm: *VM, self: Args.table) !HostResult {
-        if (!vm.runtime.caps.sockets) return error.OsNotSupported;
-        const socket_data = Value.new.table(@backingInt(self));
-
-        if (!try isServer(socket_data, vm)) return HostResult.Err(vm, "NotServerSocket");
-
-        const entry_ptr = try getEntryPtr(socket_data, vm);
-        const server = switch (entry_ptr.*) {
-            .server => |*s| s,
-            .stream => return HostResult.Err(vm, "NotServerSocket"),
-        };
-
-        const rc = std.c.accept(server.socket.handle, null, null);
-        switch (std.posix.errno(rc)) {
-            .AGAIN => {
-                try vm.sched.parkCurrentForIo(
-                    @intCast(server.socket.handle),
-                    .read,
-                    0,
-                    onAcceptReady,
-                    null,
-                );
-                return .parked();
-            },
-            .SUCCESS => {},
-            else => |err| return HostResult.Err(vm, @tagName(err)),
-        }
-        const handle: std.posix.fd_t = @intCast(rc);
-
-        setSocketFlags(handle) catch |err| {
-            _ = std.c.close(handle);
-            return HostResult.Err(vm, @errorName(err));
-        };
-        return HostResult.Ok(vm, try wrapConnectedSocket(vm, handle));
-    }
-
-    pub fn write(vm: *VM, self: Args.table, data: Args.string) !HostResult {
-        if (!vm.runtime.caps.sockets) return error.OsNotSupported;
-        const socket_data = Value.new.table(@backingInt(self));
-        const message = vm.stringValue(@backingInt(data));
-
-        if (try isServer(socket_data, vm)) return HostResult.Err(vm, "CannotSendOnServer");
-
-        const entry_ptr = try getEntryPtr(socket_data, vm);
-        const stream = switch (entry_ptr.*) {
-            .stream => |*s| s,
-            .server => return HostResult.Err(vm, "CannotSendOnServer"),
-        };
-
-        const handle = stream.socket.socket.handle;
-
-        const flags: u32 = std.posix.MSG.DONTWAIT | std.posix.MSG.NOSIGNAL;
-        const rc = std.c.send(handle, message.ptr, message.len, flags);
-        // bytes already accepted; waiter resumes at this offset
-        const offset: usize = switch (std.posix.errno(rc)) {
-            .AGAIN => 0,
-            .SUCCESS => blk: {
-                const sent: usize = @intCast(rc);
-                if (sent >= message.len) return HostResult.Ok(vm, Value.new.num(sent));
-                break :blk sent;
-            },
-            else => |err| return HostResult.Err(vm, @tagName(err)),
-        };
-
-        const token_ptr = try vm.runtime.alloc.create(SendWaitToken);
-        token_ptr.* = .{ .message = @backingInt(data), .offset = offset };
-        try vm.sched.parkCurrentForIo(
-            @intCast(handle),
-            .write,
-            @intFromPtr(token_ptr),
-            onSendReady,
-            deinitSendToken,
-        );
-        return .parked();
-    }
-
-    pub fn read(vm: *VM, self: Args.table, opts: Args.table) !HostResult {
-        if (!vm.runtime.caps.sockets) return error.OsNotSupported;
-        const socket_data = Value.new.table(@backingInt(self));
-        const opts_data = Value.new.table(@backingInt(opts));
-
-        if (try isServer(socket_data, vm)) return HostResult.Err(vm, "CannotRecvOnServer");
-
-        const entry_ptr = try getEntryPtr(socket_data, vm);
-        const stream = switch (entry_ptr.*) {
-            .stream => |*s| s,
-            .server => return HostResult.Err(vm, "CannotRecvOnServer"),
-        };
-
-        var parsed = parseRecvOptions(opts_data, vm) catch return .errType(1, "read opts table", root.typeof(opts_data, vm));
-        parsed.entry_ptr = entry_ptr;
-
-        const handle = stream.socket.socket.handle;
-        const flags: u32 = std.posix.MSG.DONTWAIT | std.posix.MSG.NOSIGNAL;
-
-        switch (parsed.mode) {
-            .read_some => {
-                if (stream.pending.len > 0)
-                    return HostResult.Ok(vm, try takePending(vm, stream, parsed.max_bytes));
-                const recv_buf = try vm.runtime.alloc.alloc(u8, parsed.max_bytes);
-                defer vm.runtime.alloc.free(recv_buf);
-                const rc = std.c.recv(handle, recv_buf.ptr, recv_buf.len, flags);
-                switch (std.posix.errno(rc)) {
-                    .AGAIN => {},
-                    .SUCCESS => {
-                        const n: usize = @intCast(rc);
-                        if (n == 0) return HostResult.Err(vm, "SocketClosed");
-                        return HostResult.Ok(vm, try vm.ownValueString(recv_buf[0..n]));
-                    },
-                    else => |err| return HostResult.Err(vm, @tagName(err)),
-                }
-            },
-            .read_line => {
-                if (try tryExtractPendingDelimited(vm, stream, parsed.delimiter)) |line| return HostResult.Ok(vm, line);
-                while (true) {
-                    const recv_buf = try vm.runtime.alloc.alloc(u8, parsed.max_bytes);
-                    defer vm.runtime.alloc.free(recv_buf);
-                    const rc = std.c.recv(handle, recv_buf.ptr, recv_buf.len, flags);
-                    switch (std.posix.errno(rc)) {
-                        .AGAIN => break,
-                        .SUCCESS => {},
-                        else => |err| return HostResult.Err(vm, @tagName(err)),
-                    }
-                    const n: usize = @intCast(rc);
-                    if (n == 0) {
-                        if (try drainPendingEof(vm, stream)) |payload|
-                            return HostResult.Ok(vm, payload);
-                        return HostResult.Err(vm, "SocketClosed");
-                    }
-                    try appendPending(vm.runtime.alloc, stream, recv_buf[0..n]);
-                    if (try tryExtractPendingDelimited(vm, stream, parsed.delimiter)) |line| return HostResult.Ok(vm, line);
-                }
-            },
-            .read_all => {
-                while (true) {
-                    const recv_buf = try vm.runtime.alloc.alloc(u8, parsed.max_bytes);
-                    defer vm.runtime.alloc.free(recv_buf);
-                    const rc = std.c.recv(handle, recv_buf.ptr, recv_buf.len, flags);
-                    switch (std.posix.errno(rc)) {
-                        .AGAIN => break,
-                        .SUCCESS => {},
-                        else => |err| return HostResult.Err(vm, @tagName(err)),
-                    }
-                    const n: usize = @intCast(rc);
-                    if (n == 0) {
-                        if (try drainPendingEof(vm, stream)) |payload|
-                            return HostResult.Ok(vm, payload);
-                        return HostResult.Err(vm, "SocketClosed");
-                    }
-                    try appendPending(vm.runtime.alloc, stream, recv_buf[0..n]);
-                }
-            },
-        }
-
-        const token_ptr = try vm.runtime.alloc.create(RecvWaitToken);
-        token_ptr.* = parsed;
-        try vm.sched.parkCurrentForIo(
-            @intCast(handle),
-            .read,
-            @intFromPtr(token_ptr),
-            onRecvReady,
-            deinitRecvToken,
-        );
-        return .parked();
-    }
-
-    pub fn close(vm: *VM, self: Args.table) !HostResult {
-        const socket_data = Value.new.table(@backingInt(self));
-        try closeEntry(socket_data, vm);
-        return HostResult.Ok(vm, revo.Value.new.core(.nil));
-    }
-};
-
-pub const impls: []const specs.Impl = if (!revo.default_caps.io)
-    &[_]specs.Impl{}
-else
-    root.host.impls(Impl).val ++ &[_]specs.Impl{
-        .{ .name = "listen", .f = root.host.defineVariadic(&.{.number}, listen_fn) },
-    };
-
-/// > net:listen(port: number [, backlog: number]) -> socket
-fn listen_fn(args: []const Value, vm: *VM) !HostResult {
-    const port: u16 = root.host.numToInt(u16, args[0].asNumOpt().?) orelse
-        return .errType(0, "port number 0..65535", root.typeof(args[0], vm));
-    const backlog: u31 = if (args.len > 1)
-        root.host.numToInt(u31, args[1].asNumOpt().?) orelse return .errType(1, "backlog number", root.typeof(args[1], vm))
-    else
-        128;
-
-    const addr = std.Io.net.IpAddress.parseIp4("0.0.0.0", port) catch |err| {
-        return HostResult.Err(vm, @errorName(err));
-    };
-
-    var server = addr.listen(vm.runtime.io, .{
-        .mode = std.Io.net.Socket.Mode.stream,
-        .protocol = std.Io.net.Protocol.tcp,
-        .kernel_backlog = backlog,
-        .reuse_address = true,
-    }) catch |err| {
-        return HostResult.Err(vm, @errorName(err));
-    };
-
-    setSocketFlags(server.socket.handle) catch |err| {
-        std.Io.net.Server.deinit(&server, vm.runtime.io);
-        return HostResult.Err(vm, @errorName(err));
-    };
-
-    const entry_ptr = try vm.runtime.alloc.create(SocketEntry);
-    entry_ptr.* = .{ .server = server };
-
-    return HostResult.Ok(vm, try wrapSocket(vm, entry_ptr, true));
-}
-
-/// server or stream with a pending buf
-/// `recv` serves `read_some` / `read_line` / `read_all` from it first,
-/// so a parked waiter isnt gonna loses bytes read early
-pub const SocketEntry = union(enum) {
-    stream: StreamEntry,
-    server: std.Io.net.Server,
-};
-
-pub const StreamEntry = struct {
-    socket: std.Io.net.Stream,
+/// one socket; `pending` holds bytes read past what a stream read asked for
+pub const Sock = struct {
+    fd: posix.fd_t,
+    kind: Kind,
     pending: []u8 = &.{},
 };
 
-const RecvMode = enum {
-    read_some,
-    read_all,
-    read_line,
+const Opts = struct {
+    udp: bool = false,
+    timeout_ms: ?f64 = null,
+    backlog: u31 = 128,
 };
 
-/// where a partial send resumes; onSendReady picks up at offset
-const SendWaitToken = struct {
+const msg_flags: u32 = posix.MSG.DONTWAIT | posix.MSG.NOSIGNAL;
+
+pub const impls: []const specs.Impl = if (!revo.default_caps.io) &.{} else &.{
+    .{ .name = "connect", .f = host.defineVariadic(&.{ .string, .number }, connect) },
+    .{ .name = "listen", .f = host.defineVariadic(&.{ .string, .number }, listen) },
+    .{ .name = "server", .f = host.defineVariadic(&.{ .string, .number, .function }, server) },
+    .{ .name = "serve", .f = host.define(&.{ .resource, .function }, serve) },
+    .{ .name = "accept", .f = host.defineVariadic(&.{.resource}, accept) },
+    .{ .name = "read", .f = host.defineVariadic(&.{ .resource, .any }, read) },
+    .{ .name = "chunk", .f = host.defineVariadic(&.{ .resource, .number }, chunk) },
+    .{ .name = "read_line", .f = host.defineVariadic(&.{.resource}, readLine) },
+    .{ .name = "write", .f = host.defineVariadic(&.{ .resource, .string }, write) },
+    .{ .name = "send_to", .f = host.defineVariadic(&.{ .resource, .table, .string }, sendTo) },
+    .{ .name = "recv_from", .f = host.defineVariadic(&.{ .resource, .number }, recvFrom) },
+    .{ .name = "local", .f = host.define(&.{.resource}, local) },
+    .{ .name = "remote", .f = host.define(&.{.resource}, remote) },
+    .{ .name = "lookup", .f = host.define(&.{.string}, lookup) },
+    .{ .name = "close", .f = host.define(&.{.resource}, close) },
+    .{ .name = "__gc", .f = host.define(&.{.resource}, gc) },
+};
+
+// ::: making sockets
+
+fn connect(args: []const Value, vm: *VM) !HostResult {
+    if (!vm.runtime.caps.sockets) return error.OsNotSupported;
+    const opts = parseOpts(vm, args, 2) catch return .errType(2, "net.Opts", root.typeof(args[2], vm));
+    const port = host.numToInt(u16, args[1].asNumOpt().?) orelse
+        return .errType(1, "port number 0..65535", "number");
+    var addr = resolve(vm, vm.stringValue(args[0].asString().?), port) catch |err| return HostResult.Err(vm, @errorName(err));
+
+    const fd = try newSocket(if (opts.udp) posix.SOCK.DGRAM else posix.SOCK.STREAM);
+    const sock = try vm.runtime.alloc.create(Sock);
+    sock.* = .{ .fd = fd, .kind = if (opts.udp) .udp else .stream };
+
+    const rc = std.c.connect(fd, @ptrCast(&addr), @sizeOf(posix.sockaddr.in));
+    switch (posix.errno(rc)) {
+        .SUCCESS => return HostResult.Ok(vm, try vm.ptrHandle(.net, sock)),
+        .INPROGRESS, .AGAIN => {
+            try vm.sched.parkCurrentForIo(@intCast(fd), .write, @intFromPtr(sock), onConnectReady, deinitConnect, deadline(vm, opts));
+            return .parked();
+        },
+        else => |err| {
+            freeSock(vm, sock);
+            return HostResult.Err(vm, @tagName(err));
+        },
+    }
+}
+
+fn listen(args: []const Value, vm: *VM) !HostResult {
+    if (!vm.runtime.caps.sockets) return error.OsNotSupported;
+    const opts = parseOpts(vm, args, 2) catch return .errType(2, "net.Opts", root.typeof(args[2], vm));
+    if (host.numToInt(u16, args[1].asNumOpt().?) == null) return .errType(1, "port number 0..65535", "number");
+    return switch (try bindSocket(vm, args, opts)) {
+        .ok => |v| HostResult.Ok(vm, v),
+        .err => |name| HostResult.Err(vm, name),
+    };
+}
+
+const Bound = union(enum) { ok: Value, err: []const u8 };
+
+fn bindSocket(vm: *VM, args: []const Value, opts: Opts) !Bound {
+    const port = host.numToInt(u16, args[1].asNumOpt().?).?;
+    var addr = resolve(vm, vm.stringValue(args[0].asString().?), port) catch |err| return .{ .err = @errorName(err) };
+
+    const fd = try newSocket(if (opts.udp) posix.SOCK.DGRAM else posix.SOCK.STREAM);
+    const sock = try vm.runtime.alloc.create(Sock);
+    sock.* = .{ .fd = fd, .kind = if (opts.udp) .udp else .server };
+
+    const one: c_int = 1;
+    _ = std.c.setsockopt(fd, posix.SOL.SOCKET, posix.SO.REUSEADDR, @ptrCast(&one), @sizeOf(c_int));
+
+    if (posix.errno(std.c.bind(fd, @ptrCast(&addr), @sizeOf(posix.sockaddr.in))) != .SUCCESS or
+        (!opts.udp and posix.errno(std.c.listen(fd, opts.backlog)) != .SUCCESS))
+    {
+        const err = posix.errno(-1);
+        freeSock(vm, sock);
+        return .{ .err = @tagName(err) };
+    }
+    return .{ .ok = try vm.ptrHandle(.net, sock) };
+}
+
+/// listen, then accept forever on a fiber of its own, one handler fiber per connection
+fn server(args: []const Value, vm: *VM) !HostResult {
+    if (!vm.runtime.caps.sockets) return error.OsNotSupported;
+    const opts = parseOpts(vm, args, 3) catch return .errType(3, "net.Opts", root.typeof(args[3], vm));
+    if (opts.udp) return HostResult.Err(vm, "NotStream");
+    if (host.numToInt(u16, args[1].asNumOpt().?) == null) return .errType(1, "port number 0..65535", "number");
+
+    const listener = switch (try bindSocket(vm, args, opts)) {
+        .ok => |v| v,
+        .err => |name| return HostResult.Err(vm, name),
+    };
+    const net_mod = vm.builtin_globals.get(revo.CoreAtoms.net.atomId()) orelse return error.UndefinedVariable;
+    const serve_fn = vm.getField(net_mod, "serve") orelse return error.UndefinedVariable;
+    _ = try vm.spawnCall(serve_fn.asFunction().?, &.{ listener, args[2] });
+    return HostResult.Ok(vm, listener);
+}
+
+/// accept until the listener closes, spawning `handler(conn)` for each
+fn serve(args: []const Value, vm: *VM) !HostResult {
+    const sock = sockOf(vm, args[0]) orelse return .errType(0, "socket", root.typeof(args[0], vm));
+    if (sock.kind != .server) return HostResult.Err(vm, "NotServer");
+
+    switch (try acceptAll(vm, sock.fd, args[1].asFunction().?)) {
+        .again => {},
+        .err => |e| return HostResult.Err(vm, @tagName(e)),
+    }
+    try vm.sched.parkCurrentForIo(@intCast(sock.fd), .read, args[1].asFunction().?, onServeReady, null, 0);
+    return .parked();
+}
+
+fn accept(args: []const Value, vm: *VM) !HostResult {
+    const opts = parseOpts(vm, args, 1) catch return .errType(1, "net.Opts", root.typeof(args[1], vm));
+    const sock = sockOf(vm, args[0]) orelse return .errType(0, "socket", root.typeof(args[0], vm));
+    if (sock.kind != .server) return HostResult.Err(vm, "NotServer");
+
+    const rc = std.c.accept(sock.fd, null, null);
+    switch (posix.errno(rc)) {
+        .SUCCESS => return HostResult.Ok(vm, try adopt(vm, @intCast(rc))),
+        .AGAIN => {
+            try vm.sched.parkCurrentForIo(@intCast(sock.fd), .read, 0, onAcceptReady, null, deadline(vm, opts));
+            return .parked();
+        },
+        else => |err| return HostResult.Err(vm, @tagName(err)),
+    }
+}
+
+// ::: reading
+
+const Want = union(enum) { some: usize, all, exact: usize, line };
+
+const ReadToken = struct {
+    sock: *Sock,
+    want: Want,
+};
+
+fn read(args: []const Value, vm: *VM) !HostResult {
+    const want: Want = if (args[1].asAtom()) |a|
+        if (a == try vm.internAtom("all")) .all else return .errType(1, "number or :all", root.typeof(args[1], vm))
+    else if (args[1].asNumOpt()) |n|
+        .{ .some = @max(1, host.numToInt(usize, n) orelse return .errType(1, "number or :all", "number")) }
+    else
+        return .errType(1, "number or :all", root.typeof(args[1], vm));
+    return startRead(vm, args, want, 2);
+}
+
+fn chunk(args: []const Value, vm: *VM) !HostResult {
+    const n = host.numToInt(usize, args[1].asNumOpt().?) orelse return .errType(1, "non-negative integer", "number");
+    return startRead(vm, args, .{ .exact = n }, 2);
+}
+
+fn readLine(args: []const Value, vm: *VM) !HostResult {
+    return startRead(vm, args, .line, 1);
+}
+
+fn startRead(vm: *VM, args: []const Value, want: Want, opts_at: usize) !HostResult {
+    const opts = parseOpts(vm, args, opts_at) catch return .errType(opts_at, "net.Opts", root.typeof(args[opts_at], vm));
+    const sock = sockOf(vm, args[0]) orelse return .errType(0, "socket", root.typeof(args[0], vm));
+    if (sock.kind == .server) return HostResult.Err(vm, "NotStream");
+
+    switch (try readStep(vm, sock, want)) {
+        .done => |v| return HostResult.Ok(vm, v),
+        .fail => |name| return HostResult.Err(vm, name),
+        .again => {},
+    }
+    const token = try vm.runtime.alloc.create(ReadToken);
+    token.* = .{ .sock = sock, .want = want };
+    try vm.sched.parkCurrentForIo(@intCast(sock.fd), .read, @intFromPtr(token), onReadReady, deinitRead, deadline(vm, opts));
+    return .parked();
+}
+
+const Step = union(enum) { done: Value, fail: []const u8, again };
+
+/// serve `want` from pending, reading more until it fits, the socket runs dry or hits eof
+fn readStep(vm: *VM, sock: *Sock, want: Want) !Step {
+    while (true) {
+        if (try satisfy(vm, sock, want, false)) |v| return .{ .done = v };
+
+        var buf: [64 * 1024]u8 = undefined;
+        const rc = std.c.recv(sock.fd, &buf, buf.len, msg_flags);
+        switch (posix.errno(rc)) {
+            .SUCCESS => {},
+            .AGAIN => return .again,
+            else => |err| return .{ .fail = @tagName(err) },
+        }
+        const n: usize = @intCast(rc);
+        if (n == 0) {
+            if (try satisfy(vm, sock, want, true)) |v| return .{ .done = v };
+            return .{ .fail = "Eof" };
+        }
+        // a udp socket is message based, so each recv is one whole read
+        if (sock.kind == .udp and want == .some) return .{ .done = try vm.ownValueString(buf[0..@min(n, want.some)]) };
+        try appendPending(vm.runtime.alloc, sock, buf[0..n]);
+    }
+}
+
+fn satisfy(vm: *VM, sock: *Sock, want: Want, eof: bool) !?Value {
+    const p = sock.pending;
+    switch (want) {
+        .some => |n| if (p.len > 0) return try takePending(vm, sock, @min(n, p.len)),
+        .exact => |n| if (p.len >= n) return try takePending(vm, sock, n),
+        .line => {
+            if (std.mem.findScalar(u8, p, '\n')) |i| {
+                const line = try vm.ownValueString(p[0..i]);
+                _ = try takePending(vm, sock, i + 1);
+                return line;
+            }
+            if (eof and p.len > 0) return try takePending(vm, sock, p.len);
+        },
+        .all => if (eof) return try takePending(vm, sock, p.len),
+    }
+    return null;
+}
+
+fn onReadReady(vm: *VM, waiter: *Scheduler.WaitEntry, _: i16) !Scheduler.IoDispatchResult {
+    const t: *ReadToken = @ptrFromInt(waiter.token);
+    return switch (try readStep(vm, t.sock, t.want)) {
+        .done => |v| try completeAndFree(ReadToken, vm, waiter, .ok, v),
+        .fail => |name| try completeAndFree(ReadToken, vm, waiter, .err, try vm.atomValue(name)),
+        .again => .{},
+    };
+}
+
+const RecvFromToken = struct {
+    sock: *Sock,
+    max: usize,
+};
+
+fn recvFrom(args: []const Value, vm: *VM) !HostResult {
+    const opts = parseOpts(vm, args, 2) catch return .errType(2, "net.Opts", root.typeof(args[2], vm));
+    const sock = sockOf(vm, args[0]) orelse return .errType(0, "socket", root.typeof(args[0], vm));
+    if (sock.kind != .udp) return HostResult.Err(vm, "NotUdp");
+    const max = @max(1, host.numToInt(usize, args[1].asNumOpt().?) orelse return .errType(1, "non-negative integer", "number"));
+
+    switch (try recvFromStep(vm, sock.fd, max)) {
+        .done => |v| return HostResult.Ok(vm, v),
+        .fail => |name| return HostResult.Err(vm, name),
+        .again => {},
+    }
+    const token = try vm.runtime.alloc.create(RecvFromToken);
+    token.* = .{ .sock = sock, .max = max };
+    try vm.sched.parkCurrentForIo(@intCast(sock.fd), .read, @intFromPtr(token), onRecvFromReady, deinitRecvFrom, deadline(vm, opts));
+    return .parked();
+}
+
+/// one datagram as `{data, from}`
+fn recvFromStep(vm: *VM, fd: posix.fd_t, max: usize) !Step {
+    const buf = try vm.runtime.alloc.alloc(u8, max);
+    defer vm.runtime.alloc.free(buf);
+    var from: posix.sockaddr.in = undefined;
+    var from_len: posix.socklen_t = @sizeOf(posix.sockaddr.in);
+
+    const rc = std.c.recvfrom(fd, buf.ptr, buf.len, msg_flags, @ptrCast(&from), &from_len);
+    switch (posix.errno(rc)) {
+        .SUCCESS => {},
+        .AGAIN => return .again,
+        else => |err| return .{ .fail = @tagName(err) },
+    }
+    const id = try vm.tables.create();
+    try vm.putField(id, "data", try vm.ownValueString(buf[0..@intCast(rc)]));
+    try vm.putField(id, "from", try addrValue(vm, from));
+    return .{ .done = Value.new.table(id) };
+}
+
+fn onRecvFromReady(vm: *VM, waiter: *Scheduler.WaitEntry, _: i16) !Scheduler.IoDispatchResult {
+    const t: *RecvFromToken = @ptrFromInt(waiter.token);
+    return switch (try recvFromStep(vm, t.sock.fd, t.max)) {
+        .done => |v| try completeAndFree(RecvFromToken, vm, waiter, .ok, v),
+        .fail => |name| try completeAndFree(RecvFromToken, vm, waiter, .err, try vm.atomValue(name)),
+        .again => .{},
+    };
+}
+
+// ::: writing
+
+/// where a partial send resumes; `to` is set for `send_to`
+const SendToken = struct {
     message: VM.memory.StringID,
     offset: usize = 0,
+    to: ?posix.sockaddr.in = null,
 };
 
-const RecvWaitToken = struct {
-    entry_ptr: ?*SocketEntry = null,
-    mode: RecvMode = .read_some,
-    max_bytes: usize = 4096,
-    delimiter: u8 = '\n',
-};
+fn write(args: []const Value, vm: *VM) !HostResult {
+    const sock = sockOf(vm, args[0]) orelse return .errType(0, "socket", root.typeof(args[0], vm));
+    if (sock.kind == .server) return HostResult.Err(vm, "NotStream");
+    return startSend(vm, sock, args[1], null, args, 2);
+}
+
+fn sendTo(args: []const Value, vm: *VM) !HostResult {
+    const sock = sockOf(vm, args[0]) orelse return .errType(0, "socket", root.typeof(args[0], vm));
+    if (sock.kind != .udp) return HostResult.Err(vm, "NotUdp");
+    const host_v = vm.getField(args[1], "host") orelse return .errType(1, "net.Addr", "table");
+    const port_v = vm.getField(args[1], "port") orelse return .errType(1, "net.Addr", "table");
+    const port = host.numToInt(u16, port_v.asNumOpt() orelse return .errType(1, "net.Addr", "table")) orelse
+        return .errType(1, "port number 0..65535", "number");
+    const to = resolve(vm, vm.stringValue(host_v.asString() orelse return .errType(1, "net.Addr", "table")), port) catch |err|
+        return HostResult.Err(vm, @errorName(err));
+    return startSend(vm, sock, args[2], to, args, 3);
+}
+
+fn startSend(vm: *VM, sock: *Sock, data: Value, to: ?posix.sockaddr.in, args: []const Value, opts_at: usize) !HostResult {
+    const opts = parseOpts(vm, args, opts_at) catch return .errType(opts_at, "net.Opts", root.typeof(args[opts_at], vm));
+    var token: SendToken = .{ .message = data.asString().?, .to = to };
+
+    switch (sendStep(vm, sock.fd, &token)) {
+        .done => |n| return HostResult.Ok(vm, Value.new.num(n)),
+        .fail => |name| return HostResult.Err(vm, name),
+        .again => {},
+    }
+    const t = try vm.runtime.alloc.create(SendToken);
+    t.* = token;
+    try vm.sched.parkCurrentForIo(@intCast(sock.fd), .write, @intFromPtr(t), onSendReady, deinitSend, deadline(vm, opts));
+    return .parked();
+}
+
+const SendStep = union(enum) { done: f64, fail: []const u8, again };
+
+fn sendStep(vm: *VM, fd: posix.fd_t, t: *SendToken) SendStep {
+    const msg = vm.stringValue(t.message);
+    while (true) {
+        const rest = msg[t.offset..];
+        const rc = if (t.to) |*to|
+            std.c.sendto(fd, rest.ptr, rest.len, msg_flags, @ptrCast(to), @sizeOf(posix.sockaddr.in))
+        else
+            std.c.send(fd, rest.ptr, rest.len, msg_flags);
+        switch (posix.errno(rc)) {
+            .SUCCESS => {},
+            .AGAIN => return .again,
+            else => |err| return .{ .fail = @tagName(err) },
+        }
+        t.offset += @intCast(rc);
+        // a datagram goes out whole or not at all
+        if (t.offset >= msg.len or t.to != null) return .{ .done = @floatFromInt(t.offset) };
+    }
+}
+
+fn onSendReady(vm: *VM, waiter: *Scheduler.WaitEntry, _: i16) !Scheduler.IoDispatchResult {
+    const t: *SendToken = @ptrFromInt(waiter.token);
+    return switch (sendStep(vm, @intCast(waiter.wait_id), t)) {
+        .done => |n| try completeAndFree(SendToken, vm, waiter, .ok, Value.new.num(n)),
+        .fail => |name| try completeAndFree(SendToken, vm, waiter, .err, try vm.atomValue(name)),
+        .again => .{},
+    };
+}
+
+// ::: addresses
+
+fn local(args: []const Value, vm: *VM) !HostResult {
+    const sock = sockOf(vm, args[0]) orelse return .errType(0, "socket", root.typeof(args[0], vm));
+    var sa: posix.sockaddr.in = undefined;
+    var len: posix.socklen_t = @sizeOf(posix.sockaddr.in);
+    if (posix.errno(std.c.getsockname(sock.fd, @ptrCast(&sa), &len)) != .SUCCESS) return HostResult.Err(vm, "NotConnected");
+    return HostResult.Ok(vm, try addrValue(vm, sa));
+}
+
+fn remote(args: []const Value, vm: *VM) !HostResult {
+    const sock = sockOf(vm, args[0]) orelse return .errType(0, "socket", root.typeof(args[0], vm));
+    var sa: posix.sockaddr.in = undefined;
+    var len: posix.socklen_t = @sizeOf(posix.sockaddr.in);
+    if (posix.errno(std.c.getpeername(sock.fd, @ptrCast(&sa), &len)) != .SUCCESS) return HostResult.Err(vm, "NotConnected");
+    return HostResult.Ok(vm, try addrValue(vm, sa));
+}
+
+/// every ipv4 address a host name points at
+fn lookup(args: []const Value, vm: *VM) !HostResult {
+    const name = vm.stringValue(args[0].asString().?);
+    const id = try vm.tables.create();
+    const t = try vm.tables.get(id);
+
+    if (std.Io.net.IpAddress.parseIp4(name, 0)) |ip| {
+        try t.push(vm.runtime.alloc, try ip4String(vm, ip.ip4.bytes));
+        return HostResult.Ok(vm, Value.new.table(id));
+    } else |_| {}
+
+    var ips: [16][4]u8 = undefined;
+    const n = lookupIp4(vm, name, &ips) catch |err| return HostResult.Err(vm, @errorName(err));
+    for (ips[0..n]) |ip| try t.push(vm.runtime.alloc, try ip4String(vm, ip));
+    return HostResult.Ok(vm, Value.new.table(id));
+}
+
+// ::: closing
+
+fn close(args: []const Value, vm: *VM) !HostResult {
+    const cell = vm.resources.get(args[0].asResource().?) catch return HostResult.Ok(vm, Value.new.core(.ok));
+    if (sockOf(vm, args[0]) == null) return HostResult.Ok(vm, Value.new.core(.ok));
+    const sock: *Sock = @ptrCast(@alignCast(cell.ptr.?));
+    try cancelWaitersFor(vm, sock.fd, true);
+    freeSock(vm, sock);
+    cell.ptr = null;
+    return HostResult.Ok(vm, Value.new.core(.ok));
+}
+
+/// reads the cell directly, since at vm teardown the module lookup is already gone
+/// , nobody can be parked on a socket nothing points at, so nobody gets woken
+fn gc(args: []const Value, vm: *VM) !HostResult {
+    const cell = vm.resources.get(args[0].asResource().?) catch return .data(Value.new.core(.ok));
+    const sock: *Sock = @ptrCast(@alignCast(cell.ptr orelse return .data(Value.new.core(.ok))));
+    try cancelWaitersFor(vm, sock.fd, false);
+    freeSock(vm, sock);
+    cell.ptr = null;
+    return .data(Value.new.core(.ok));
+}
+
+/// take everyone parked on the fd, waking them with `:Closed` when asked to
+fn cancelWaitersFor(vm: *VM, fd: posix.fd_t, wake: bool) !void {
+    var taken = try vm.sched.takeIoWaitersFor(fdId(fd));
+    defer taken.deinit(vm.runtime.alloc);
+
+    for (taken.items) |*waiter| {
+        if (waiter.on_deinit) |deinit_fn| deinit_fn(vm.runtime.alloc, waiter.token);
+        if (wake) try wakeFiber(vm, waiter.fiber_id, .err, try vm.atomValue("Closed"));
+    }
+}
+
+// ::: callbacks
+
+fn onConnectReady(vm: *VM, waiter: *Scheduler.WaitEntry, _: i16) !Scheduler.IoDispatchResult {
+    const sock: *Sock = @ptrFromInt(waiter.token);
+    var err_code: c_int = 0;
+    var err_len: posix.socklen_t = @sizeOf(c_int);
+    const status = std.c.getsockopt(sock.fd, posix.SOL.SOCKET, posix.SO.ERROR, @ptrCast(&err_code), &err_len);
+
+    waiter.token = 0;
+    if (status != 0 or err_code != 0) {
+        freeSock(vm, sock);
+        return try completeWaiter(vm, waiter, .err, try vm.atomValue("Refused"));
+    }
+    return try completeWaiter(vm, waiter, .ok, try vm.ptrHandle(.net, sock));
+}
+
+fn deinitConnect(alloc: std.mem.Allocator, token: usize) void {
+    if (token == 0) return;
+    const sock: *Sock = @ptrFromInt(token);
+    _ = std.c.close(sock.fd);
+    alloc.destroy(sock);
+}
+
+fn onAcceptReady(vm: *VM, waiter: *Scheduler.WaitEntry, _: i16) !Scheduler.IoDispatchResult {
+    const rc = std.c.accept(@intCast(waiter.wait_id), null, null);
+    switch (posix.errno(rc)) {
+        .SUCCESS => return try completeWaiter(vm, waiter, .ok, try adopt(vm, @intCast(rc))),
+        .AGAIN => return .{},
+        else => |err| return try completeWaiter(vm, waiter, .err, try vm.atomValue(@tagName(err))),
+    }
+}
+
+fn onServeReady(vm: *VM, waiter: *Scheduler.WaitEntry, _: i16) !Scheduler.IoDispatchResult {
+    return switch (try acceptAll(vm, @intCast(waiter.wait_id), @intCast(waiter.token))) {
+        .again => .{ .woke = true },
+        .err => |e| try completeWaiter(vm, waiter, .err, try vm.atomValue(@tagName(e))),
+    };
+}
+
+const AcceptAll = union(enum) { again, err: posix.E };
+
+/// accept everything that's waiting, a fiber running `handler(conn)` for each
+fn acceptAll(vm: *VM, fd: posix.fd_t, handler: VM.memory.FunctionID) !AcceptAll {
+    while (true) {
+        const rc = std.c.accept(fd, null, null);
+        switch (posix.errno(rc)) {
+            .SUCCESS => _ = try vm.spawnCall(handler, &.{try adopt(vm, @intCast(rc))}),
+            .AGAIN => return .again,
+            else => |err| return .{ .err = err },
+        }
+    }
+}
+
+// ::: helpers
+
+fn sockOf(vm: *VM, v: Value) ?*Sock {
+    return @ptrCast(@alignCast(vm.handlePtr(v, .net) orelse return null));
+}
+
+/// a freshly accepted fd as a stream socket
+fn adopt(vm: *VM, fd: posix.fd_t) !Value {
+    setSocketFlags(fd) catch {
+        _ = std.c.close(fd);
+        return error.SocketSetupFailed;
+    };
+    const sock = try vm.runtime.alloc.create(Sock);
+    sock.* = .{ .fd = fd, .kind = .stream };
+    return try vm.ptrHandle(.net, sock);
+}
+
+fn newSocket(kind: u32) !posix.fd_t {
+    const fd = std.c.socket(posix.AF.INET, kind, 0);
+    if (fd < 0) return error.SocketSetupFailed;
+    setSocketFlags(fd) catch {
+        _ = std.c.close(fd);
+        return error.SocketSetupFailed;
+    };
+    return fd;
+}
+
+fn freeSock(vm: *VM, sock: *Sock) void {
+    if (sock.pending.len > 0) vm.runtime.alloc.free(sock.pending);
+    _ = std.c.close(sock.fd);
+    vm.runtime.alloc.destroy(sock);
+}
+
+/// the optional `net.Opts` table at `at`, defaults when it's missing
+fn parseOpts(vm: *VM, args: []const Value, at: usize) !Opts {
+    var opts: Opts = .{};
+    if (args.len <= at) return opts;
+    const t = args[at];
+    if (t.asTable() == null) return error.TypeError;
+
+    if (vm.getField(t, "type")) |ty| {
+        const a = ty.asAtom() orelse return error.TypeError;
+        if (a == try vm.internAtom("udp")) opts.udp = true else if (a != try vm.internAtom("tcp")) return error.TypeError;
+    }
+    if (vm.getField(t, "timeout")) |ms| opts.timeout_ms = ms.asNumOpt() orelse return error.TypeError;
+    if (vm.getField(t, "backlog")) |b| opts.backlog = host.numToInt(u31, b.asNumOpt() orelse return error.TypeError) orelse return error.TypeError;
+    return opts;
+}
+
+fn deadline(vm: *VM, opts: Opts) u64 {
+    const ms = opts.timeout_ms orelse return 0;
+    return vm.schedNowMonotonicNs() + @as(u64, @intFromFloat(@max(ms, 0) * std.time.ns_per_ms)) + 1;
+}
+
+/// "" is every interface and "localhost" is the loopback, anything else is an ip or a name to look up
+fn resolve(vm: *VM, name: []const u8, port: u16) !posix.sockaddr.in {
+    const bytes: [4]u8 = if (name.len == 0)
+        .{ 0, 0, 0, 0 }
+    else if (std.mem.eql(u8, name, "localhost"))
+        .{ 127, 0, 0, 1 }
+    else if (std.Io.net.IpAddress.parseIp4(name, port)) |ip|
+        ip.ip4.bytes
+    else |_| blk: {
+        var ips: [16][4]u8 = undefined;
+        if (try lookupIp4(vm, name, &ips) == 0) return error.UnknownHostName;
+        break :blk ips[0];
+    };
+    return .{ .port = std.mem.nativeToBig(u16, port), .addr = @bitCast(bytes) };
+}
+
+/// dns without the gil, it blocks the thread
+fn lookupIp4(vm: *VM, name: []const u8, out: *[16][4]u8) !usize {
+    const host_name = try std.Io.net.HostName.init(name);
+    var canon: [std.Io.net.HostName.max_len]u8 = undefined;
+    var buf: [32]std.Io.net.HostName.LookupResult = undefined;
+    var queue: std.Io.Queue(std.Io.net.HostName.LookupResult) = .init(&buf);
+
+    const depth = revo.vm.dispatch.gilDropForBlocking(vm);
+    const res = host_name.lookup(vm.runtime.io, &queue, .{ .port = 0, .family = .ip4, .canonical_name_buffer = &canon });
+    revo.vm.dispatch.gilTakeAfterBlocking(vm, depth);
+    try res;
+
+    var n: usize = 0;
+    while (queue.getOne(vm.runtime.io)) |r| switch (r) {
+        .address => |a| switch (a) {
+            .ip4 => |ip| if (n < out.len) {
+                out[n] = ip.bytes;
+                n += 1;
+            },
+            .ip6 => {},
+        },
+        .canonical_name => {},
+    } else |_| {}
+    return n;
+}
+
+fn ip4String(vm: *VM, b: [4]u8) !Value {
+    var buf: [16]u8 = undefined;
+    return try vm.ownValueString(try std.mem.print(&buf, "{d}.{d}.{d}.{d}", .{ b[0], b[1], b[2], b[3] }));
+}
+
+/// `{host, port}` for a sockaddr
+fn addrValue(vm: *VM, sa: posix.sockaddr.in) !Value {
+    const id = try vm.tables.create();
+    try vm.putField(id, "host", try ip4String(vm, @bitCast(sa.addr)));
+    try vm.putField(id, "port", Value.new.num(@as(f64, @floatFromInt(std.mem.bigToNative(u16, sa.port)))));
+    return Value.new.table(id);
+}
+
+fn appendPending(alloc: std.mem.Allocator, sock: *Sock, data: []const u8) !void {
+    if (data.len == 0) return;
+    const merged = try alloc.alloc(u8, sock.pending.len + data.len);
+    @memcpy(merged[0..sock.pending.len], sock.pending);
+    @memcpy(merged[sock.pending.len..], data);
+    if (sock.pending.len > 0) alloc.free(sock.pending);
+    sock.pending = merged;
+}
+
+/// the first n pending bytes as a string, the rest stays
+fn takePending(vm: *VM, sock: *Sock, n: usize) !Value {
+    const alloc = vm.runtime.alloc;
+    const out = try vm.ownValueString(sock.pending[0..n]);
+    const rest = sock.pending[n..];
+    const kept: []u8 = if (rest.len > 0) try alloc.dupe(u8, rest) else &.{};
+    if (sock.pending.len > 0) alloc.free(sock.pending);
+    sock.pending = kept;
+    return out;
+}
 
 /// nonblocking + close-on-exec for socket fds
-/// , raw std.c.socket/accept set neither, so system children
+/// , raw std.c.socket/accept set neither, so child processes
 /// , would inherit them without this
-pub fn setSocketFlags(handle: std.posix.fd_t) !void {
-    if (builtin.target.os.tag == .windows) {
-        return;
-    }
-    const flags = std.c.fcntl(handle, std.posix.F.GETFL, @as(c_int, 0));
+pub fn setSocketFlags(handle: posix.fd_t) !void {
+    if (builtin.target.os.tag == .windows) return;
+    const flags = std.c.fcntl(handle, posix.F.GETFL, @as(c_int, 0));
     if (flags == -1) return error.Unexpected;
-    const new_flags: c_int = flags | @as(c_int, @bitCast(std.posix.O{ .NONBLOCK = true }));
-    const rc = std.c.fcntl(handle, std.posix.F.SETFL, new_flags);
-    if (rc == -1) return error.Unexpected;
-    const clo = std.c.fcntl(handle, std.posix.F.SETFD, @as(c_int, std.posix.FD_CLOEXEC));
-    if (clo == -1) return error.Unexpected;
+    const new_flags: c_int = flags | @as(c_int, @bitCast(posix.O{ .NONBLOCK = true }));
+    if (std.c.fcntl(handle, posix.F.SETFL, new_flags) == -1) return error.Unexpected;
+    if (std.c.fcntl(handle, posix.F.SETFD, @as(c_int, posix.FD_CLOEXEC)) == -1) return error.Unexpected;
 }
 
 fn wakeFiber(vm: *VM, fiber_id: VM.FiberID, tag: revo.CoreAtoms, payload: Value) !void {
-    try vm.sched.wakeFiber(
-        fiber_id,
-        try vm.resultTable(tag, payload),
-    );
-}
-
-fn appendPending(alloc: std.mem.Allocator, stream: *StreamEntry, chunk: []const u8) !void {
-    if (chunk.len == 0) return;
-    if (stream.pending.len == 0) {
-        stream.pending = try alloc.dupe(u8, chunk);
-        return;
-    }
-    const merged = try std.mem.concat(alloc, u8, &[_][]const u8{ stream.pending, chunk });
-    freePending(alloc, &stream.pending);
-    stream.pending = merged;
-}
-
-fn tryExtractPendingDelimited(vm: *VM, stream: *StreamEntry, delimiter: u8) !?Value {
-    const idx = std.mem.findScalar(u8, stream.pending, delimiter) orelse return null;
-    const line = try vm.ownValueString(stream.pending[0..idx]);
-    const rest = stream.pending[idx + 1 ..];
-    if (rest.len > 0) {
-        const new_pending = try vm.runtime.alloc.dupe(u8, rest);
-        freePending(vm.runtime.alloc, &stream.pending);
-        stream.pending = new_pending;
-    } else {
-        freePending(vm.runtime.alloc, &stream.pending);
-    }
-    return line;
-}
-
-fn deinitToken(comptime T: type, alloc: std.mem.Allocator, token: usize) void {
-    if (token == 0) return;
-    alloc.destroy(@as(*T, @ptrFromInt(token)));
+    try vm.sched.wakeFiber(fiber_id, try vm.resultTable(tag, payload));
 }
 
 fn completeWaiter(vm: *VM, waiter: *Scheduler.WaitEntry, tag: revo.CoreAtoms, payload: Value) !Scheduler.IoDispatchResult {
@@ -398,185 +659,37 @@ fn completeWaiter(vm: *VM, waiter: *Scheduler.WaitEntry, tag: revo.CoreAtoms, pa
     return .{ .completed = true, .woke = true };
 }
 
+fn deinitToken(comptime T: type, alloc: std.mem.Allocator, token: usize) void {
+    if (token == 0) return;
+    alloc.destroy(@as(*T, @ptrFromInt(token)));
+}
+
 /// complete a waiter and free its heap token, exactly once
 /// , callbacks free the token themselves and zero it
 /// , pollIoWaiters only frees leftovers when one completes without doing so
-fn completeAndFree(
-    comptime T: type,
-    vm: *VM,
-    waiter: *Scheduler.WaitEntry,
-    tag: revo.CoreAtoms,
-    payload: Value,
-) !Scheduler.IoDispatchResult {
+fn completeAndFree(comptime T: type, vm: *VM, waiter: *Scheduler.WaitEntry, tag: revo.CoreAtoms, payload: Value) !Scheduler.IoDispatchResult {
     deinitToken(T, vm.runtime.alloc, waiter.token);
     waiter.token = 0;
     return try completeWaiter(vm, waiter, tag, payload);
 }
 
-fn deinitSendToken(alloc: std.mem.Allocator, token: usize) void {
-    deinitToken(SendWaitToken, alloc, token);
+fn deinitRead(alloc: std.mem.Allocator, token: usize) void {
+    deinitToken(ReadToken, alloc, token);
 }
 
-fn deinitRecvToken(alloc: std.mem.Allocator, token: usize) void {
-    deinitToken(RecvWaitToken, alloc, token);
+fn deinitRecvFrom(alloc: std.mem.Allocator, token: usize) void {
+    deinitToken(RecvFromToken, alloc, token);
 }
 
-fn onSendReady(vm: *VM, waiter: *Scheduler.WaitEntry, _: i16) !Scheduler.IoDispatchResult {
-    const t: *SendWaitToken = @ptrFromInt(waiter.token);
-    const msg = vm.stringValue(t.message);
-    const remaining = msg[t.offset..];
-    const flags: u32 = std.posix.MSG.DONTWAIT | std.posix.MSG.NOSIGNAL;
-    const rc = std.c.send(@as(std.posix.fd_t, @intCast(waiter.wait_id)), remaining.ptr, remaining.len, flags);
-    switch (std.posix.errno(rc)) {
-        .AGAIN => return .{},
-        .SUCCESS => {},
-        else => |err| return try completeAndFree(SendWaitToken, vm, waiter, .err, try vm.atomValue(@tagName(err))),
-    }
-    const sent: usize = @intCast(rc);
-    const next_offset = t.offset + sent;
-    if (next_offset >= msg.len) {
-        return try completeAndFree(SendWaitToken, vm, waiter, .ok, Value.new.num(msg.len));
-    }
-    t.offset = next_offset;
-    return .{};
+fn deinitSend(alloc: std.mem.Allocator, token: usize) void {
+    deinitToken(SendToken, alloc, token);
 }
 
-fn freePending(alloc: std.mem.Allocator, pending: *[]u8) void {
-    if (pending.len > 0) alloc.free(pending.*);
-    pending.* = &.{};
-}
-
-/// take up to max_bytes from the pending buf, updating it
-fn takePending(vm: *VM, stream: *StreamEntry, max_bytes: usize) !Value {
-    const take = @min(max_bytes, stream.pending.len);
-    const payload = try vm.ownValueString(stream.pending[0..take]);
-    if (take < stream.pending.len) {
-        const rest = try vm.runtime.alloc.dupe(u8, stream.pending[take..]);
-        freePending(vm.runtime.alloc, &stream.pending);
-        stream.pending = rest;
-    } else {
-        freePending(vm.runtime.alloc, &stream.pending);
-    }
-    return payload;
-}
-
-/// drain the whole pending buf on eof, null when empty
-fn drainPendingEof(vm: *VM, stream: *StreamEntry) !?Value {
-    if (stream.pending.len == 0) return null;
-    const payload = try vm.ownValueString(stream.pending);
-    freePending(vm.runtime.alloc, &stream.pending);
-    return payload;
-}
-
-fn onRecvReady(vm: *VM, waiter: *Scheduler.WaitEntry, _: i16) !Scheduler.IoDispatchResult {
-    const t: *RecvWaitToken = @ptrFromInt(waiter.token);
-    const entry_ptr = t.entry_ptr orelse return .{ .completed = true, .woke = false };
-    const stream = switch (entry_ptr.*) {
-        .stream => |*s| s,
-        .server => return try completeAndFree(RecvWaitToken, vm, waiter, .err, revo.Value.new.core(.CannotRecvOnServer)),
+fn fdId(fd: posix.fd_t) u64 {
+    return switch (@typeInfo(posix.fd_t)) {
+        .pointer => @intFromPtr(fd),
+        else => @intCast(fd),
     };
-
-    switch (t.mode) {
-        .read_some => {
-            if (stream.pending.len > 0) {
-                const payload = try takePending(vm, stream, t.max_bytes);
-                return try completeAndFree(RecvWaitToken, vm, waiter, .ok, payload);
-            }
-        },
-        .read_line => {
-            if (try tryExtractPendingDelimited(vm, stream, t.delimiter)) |line| {
-                return try completeAndFree(RecvWaitToken, vm, waiter, .ok, line);
-            }
-        },
-        .read_all => {},
-    }
-
-    const temp_buf = try vm.runtime.alloc.alloc(u8, t.max_bytes);
-    defer vm.runtime.alloc.free(temp_buf);
-    const flags: u32 = std.posix.MSG.DONTWAIT | std.posix.MSG.NOSIGNAL;
-    const rc = std.c.recv(@as(std.posix.fd_t, @intCast(waiter.wait_id)), temp_buf.ptr, temp_buf.len, flags);
-    switch (std.posix.errno(rc)) {
-        .AGAIN => return .{},
-        .SUCCESS => {},
-        else => |err| return try completeAndFree(RecvWaitToken, vm, waiter, .err, try vm.atomValue(@tagName(err))),
-    }
-    const n: usize = @intCast(rc);
-    if (n == 0) {
-        if (try drainPendingEof(vm, stream)) |payload| {
-            return try completeAndFree(RecvWaitToken, vm, waiter, .ok, payload);
-        }
-        return try completeAndFree(RecvWaitToken, vm, waiter, .err, revo.Value.new.core(.SocketClosed));
-    }
-
-    switch (t.mode) {
-        .read_some => {
-            return try completeAndFree(RecvWaitToken, vm, waiter, .ok, try vm.ownValueString(temp_buf[0..n]));
-        },
-        .read_line => {
-            try appendPending(vm.runtime.alloc, stream, temp_buf[0..n]);
-            if (try tryExtractPendingDelimited(vm, stream, t.delimiter)) |line| {
-                return try completeAndFree(RecvWaitToken, vm, waiter, .ok, line);
-            }
-            return .{};
-        },
-        .read_all => {
-            try appendPending(vm.runtime.alloc, stream, temp_buf[0..n]);
-            return .{};
-        },
-    }
-}
-
-fn wrapConnectedSocket(vm: *VM, handle: std.posix.fd_t) !Value {
-    const new_entry_ptr = try vm.runtime.alloc.create(SocketEntry);
-    errdefer vm.runtime.alloc.destroy(new_entry_ptr);
-    new_entry_ptr.* = .{
-        .stream = .{
-            .socket = .{
-                .socket = .{
-                    .handle = handle,
-                    .address = .{ .ip4 = .{ .bytes = .{ 0, 0, 0, 0 }, .port = 0 } },
-                },
-            },
-            .pending = &.{},
-        },
-    };
-    return try wrapSocket(vm, new_entry_ptr, false);
-}
-
-fn onConnectReady(vm: *VM, waiter: *Scheduler.WaitEntry, _: i16) !Scheduler.IoDispatchResult {
-    const handle: std.posix.fd_t = @intCast(waiter.wait_id);
-    var err_code: c_int = 0;
-    var err_len: std.posix.socklen_t = @sizeOf(c_int);
-
-    const status = std.c.getsockopt(
-        handle,
-        std.posix.SOL.SOCKET,
-        std.posix.SO.ERROR,
-        @ptrCast(&err_code),
-        &err_len,
-    );
-
-    if (status != 0 or err_code != 0) {
-        _ = std.c.close(handle);
-        return try completeWaiter(vm, waiter, .err, revo.Value.new.core(.ConnectionFailed));
-    }
-    return try completeWaiter(vm, waiter, .ok, try wrapConnectedSocket(vm, handle));
-}
-
-fn onAcceptReady(vm: *VM, waiter: *Scheduler.WaitEntry, _: i16) !Scheduler.IoDispatchResult {
-    const rc = std.c.accept(@as(std.posix.fd_t, @intCast(waiter.wait_id)), null, null);
-    switch (std.posix.errno(rc)) {
-        .AGAIN => return .{},
-        .SUCCESS => {},
-        else => |err| return try completeWaiter(vm, waiter, .err, try vm.atomValue(@tagName(err))),
-    }
-
-    const handle: std.posix.fd_t = @intCast(rc);
-    setSocketFlags(handle) catch |err| {
-        _ = std.c.close(handle);
-        return try completeWaiter(vm, waiter, .err, try vm.atomValue(@errorName(err)));
-    };
-    return try completeWaiter(vm, waiter, .ok, try wrapConnectedSocket(vm, handle));
 }
 
 /// snapshot under lock, poll without the gil, claim each hit before running it
@@ -634,10 +747,19 @@ pub fn pollIoWaiters(vm: *VM, timeout_ms: i32) !bool {
 
     if (poll_fds.items.len == 0) return false;
 
+    // a waiter with a deadline caps how long we block
+    var timeout = timeout_ms;
+    const now_ns = vm.schedNowMonotonicNs();
+    for (snap_buf.items) |waiter| {
+        if (waiter.deadline_ns == 0) continue;
+        const left_ms: i32 = if (waiter.deadline_ns <= now_ns) 0 else @intCast(@min((waiter.deadline_ns - now_ns + std.time.ns_per_ms - 1) / std.time.ns_per_ms, std.math.maxInt(i32)));
+        if (timeout < 0 or left_ms < timeout) timeout = left_ms;
+    }
+
     // drop the GIL around the blocking poll only
     // ; claim loop and callbacks below touch the heap, caller holds it on entry
     const depth = revo.vm.dispatch.gilDropForBlocking(vm);
-    const poll_result = std.posix.poll(poll_fds.items, timeout_ms);
+    const poll_result = std.posix.poll(poll_fds.items, timeout);
     revo.vm.dispatch.gilTakeAfterBlocking(vm, depth);
     _ = try poll_result;
 
@@ -690,7 +812,33 @@ pub fn pollIoWaiters(vm: *VM, timeout_ms: i32) !bool {
         woke_any = woke_any or dispatch.woke;
     }
 
-    return woke_any;
+    return try expireIoWaiters(vm) or woke_any;
+}
+
+/// wake every waiter whose deadline passed with `{:err, :Timeout}`, tokens freed
+fn expireIoWaiters(vm: *VM) !bool {
+    const now_ns = vm.schedNowMonotonicNs();
+    var expired = std.ArrayList(Scheduler.WaitEntry).empty;
+    defer expired.deinit(vm.runtime.alloc);
+
+    vm.sched.lock();
+    var i = vm.sched.io_waiters.items.len;
+    while (i > 0) {
+        i -= 1;
+        const w = vm.sched.io_waiters.items[i];
+        if (w.deadline_ns == 0 or w.deadline_ns > now_ns) continue;
+        expired.append(vm.runtime.alloc, vm.sched.io_waiters.swapRemove(i)) catch {
+            vm.sched.unlock();
+            return error.OutOfMemory;
+        };
+    }
+    vm.sched.unlock();
+
+    for (expired.items) |*w| {
+        if (w.on_deinit) |deinit_fn| deinit_fn(vm.runtime.alloc, w.token);
+        try wakeFiber(vm, w.fiber_id, .err, try vm.atomValue("Timeout"));
+    }
+    return expired.items.len > 0;
 }
 
 pub fn drainWakeup(vm: *VM) void {
@@ -712,135 +860,51 @@ fn findWaiter(vm: *VM, snap: *const Scheduler.WaitEntry) ?usize {
     return null;
 }
 
-/// tags the table (__is_server, __entry_ptr, net __index) and closes it
-/// , through a finalizer when swept
-pub fn wrapSocket(vm: *VM, entry_ptr: *SocketEntry, is_server: bool) !Value {
-    const sock_table = try vm.tables.create();
-    var table = try vm.tables.get(sock_table);
-
-    try table.putRawAtom(revo.CoreAtoms.__is_server.atomId(), Value.new.boolean(is_server), vm);
-
-    try table.putRawAtom(revo.CoreAtoms.__entry_ptr.atomId(), Value.new.num(@intFromPtr(entry_ptr)), vm);
-
-    if (is_server) {
-        const port = switch (entry_ptr.*) {
-            .server => |s| s.socket.address.getPort(),
-            .stream => 0,
-        };
-        try table.putRawAtom(revo.CoreAtoms.port.atomId(), Value.new.num(port), vm);
-    }
-
-    const metatable = try vm.tables.create();
-    var mt = try vm.tables.get(metatable);
-    const socket_module_data = vm.user_globals.get(try vm.internAtom("net")) orelse
-        return error.SocketModuleNotFound;
-
-    const socket_module = try vm.tables.get(socket_module_data.asTable().?);
-    const close_fn_data = socket_module.getRaw(try vm.atomValue("close"), vm) orelse
-        return error.SocketModuleNotFound;
-
-    try mt.putRawAtom(revo.CoreAtoms.__index.atomId(), socket_module_data, vm);
-
-    const mt_array = [_]Value{ Value.new.table(sock_table), Value.new.table(metatable) };
-    const set_result = try metatable_mod.set_meta(&mt_array, vm);
-    if (set_result != .ok) return error.SetMetatableFailed;
-
-    try vm.registerFinalizer(sock_table, close_fn_data);
-
-    return Value.new.table(sock_table);
+test "net tcp read, read_line, chunk and read all" {
+    const testing = revo.lang.test_helpers;
+    try testing.topString(
+        \\ const l = net.listen("", 0)?
+        \\ spawn (fn() do
+        \\   const c = l:accept()?
+        \\   c:write("hello\nworld\n1234tail")?
+        \\   c:close()
+        \\ end)()
+        \\ const c = net.connect("localhost", l:local()?.port)?
+        \\ const out = c:read_line()? ~ "," ~ c:read_line()? ~ "," ~ c:chunk(4)? ~ "," ~ c:read(:all)?
+        \\ match c:read(10) | {:err, :Eof} => out ~ ",eof" | _ => out
+    , "hello,world,1234,tail,eof");
 }
 
-fn isServer(socket_data: Value, vm: *VM) !bool {
-    const table = try vm.tables.get(socket_data.asTable().?);
-    const d = table.getRawAtom(revo.CoreAtoms.__is_server.atomId(), vm) orelse
-        return error.InvalidSocket;
-    return !revo.isFalse(d);
+test "net udp send_to and recv_from" {
+    const testing = revo.lang.test_helpers;
+    try testing.topTrue(
+        \\ const a = net.listen("127.0.0.1", 0, {type = :udp})?
+        \\ const b = net.listen("127.0.0.1", 0, {type = :udp})?
+        \\ b:send_to(a:local()?, "ping")?
+        \\ const got = a:recv_from(512)?
+        \\ got.data == "ping" and got.from.port == b:local()?.port
+    );
 }
 
-fn getEntryPtr(socket_data: Value, vm: *VM) !*SocketEntry {
-    const table = try vm.tables.get(socket_data.asTable().?);
-    const d = table.getRawAtom(revo.CoreAtoms.__entry_ptr.atomId(), vm) orelse
-        return error.InvalidSocket;
-    const addr: usize = root.host.numToInt(usize, d.asNumOpt().?) orelse return error.InvalidSocket;
-    if (addr == 0) return error.SocketClosed;
-    return @as(*SocketEntry, @ptrFromInt(addr));
+test "net waits give up on a timeout" {
+    const testing = revo.lang.test_helpers;
+    try testing.topAtom(
+        \\ const l = net.listen("", 0)?
+        \\ match l:accept({timeout = 20}) | {:err, e} => e | _ => :accepted
+    , "Timeout");
 }
 
-fn fdId(fd: std.posix.fd_t) u64 {
-    return switch (@typeInfo(std.posix.fd_t)) {
-        .pointer => @intFromPtr(fd),
-        else => @intCast(fd),
-    };
-}
-
-/// wake everyone parked on the fd with SocketClosed, tokens freed
-fn cancelWaitersFor(vm: *VM, fd: std.posix.fd_t) !void {
-    var taken = try vm.sched.takeIoWaitersFor(fdId(fd));
-    defer taken.deinit(vm.runtime.alloc);
-
-    for (taken.items) |*waiter| {
-        _ = try completeWaiter(vm, waiter, .err, revo.Value.new.core(.SocketClosed));
-        if (waiter.on_deinit) |deinit_fn| deinit_fn(vm.runtime.alloc, waiter.token);
-    }
-}
-
-fn closeEntry(socket_data: Value, vm: *VM) !void {
-    const entry_ptr = getEntryPtr(socket_data, vm) catch |e| switch (e) {
-        error.SocketClosed => return,
-        else => return e,
-    };
-
-    const fd: std.posix.fd_t = switch (entry_ptr.*) {
-        .stream => |*s| s.socket.socket.handle,
-        .server => |s| s.socket.handle,
-    };
-    try cancelWaitersFor(vm, fd);
-
-    const io = vm.runtime.io;
-    switch (entry_ptr.*) {
-        .stream => |*s| {
-            freePending(vm.runtime.alloc, &s.pending);
-            s.socket.close(io);
-        },
-        .server => |s| std.Io.net.Server.deinit(@constCast(&s), io),
-    }
-    vm.runtime.alloc.destroy(entry_ptr);
-
-    var tbl = try vm.tables.get(socket_data.asTable().?);
-    try tbl.putRawAtom(revo.CoreAtoms.__entry_ptr.atomId(), Value.new.num(0), vm);
-    vm.unregisterFinalizer(socket_data.asTable().?);
-}
-
-fn parseRecvOptions(opts_data: Value, vm: *VM) !RecvWaitToken {
-    var token: RecvWaitToken = .{};
-    const opts = try vm.tables.get(opts_data.asTable().?);
-
-    if (opts.getRawAtom(revo.CoreAtoms.max_bytes.atomId(), vm)) |max_d| {
-        if (!max_d.isNumber()) return error.TypeError;
-        token.max_bytes = root.host.numToInt(usize, max_d.asNumOpt().?) orelse return error.TypeError;
-    }
-    if (token.max_bytes == 0) token.max_bytes = 1;
-
-    if (opts.getRawAtom(revo.CoreAtoms.delimiter.atomId(), vm)) |delim_d| {
-        if (!delim_d.isString()) return error.TypeError;
-        const s = vm.stringValue(delim_d.asString().?);
-        if (s.len == 0) return error.TypeError;
-        token.delimiter = s[0];
-    }
-
-    if (opts.getRawAtom(revo.CoreAtoms.mode.atomId(), vm)) |mode_d| {
-        if (!mode_d.isAtom()) return error.TypeError;
-        const a = mode_d.asAtom().?;
-        if (a == revo.CoreAtoms.read_some.atomId()) {
-            token.mode = .read_some;
-        } else if (a == revo.CoreAtoms.read_all.atomId()) {
-            token.mode = .read_all;
-        } else if (a == revo.CoreAtoms.read_line.atomId()) {
-            token.mode = .read_line;
-        } else {
-            return error.TypeError;
-        }
-    }
-
-    return token;
+test "net server runs a handler per connection" {
+    const testing = revo.lang.test_helpers;
+    try testing.topString(
+        \\ const srv = net.server("", 0, fn(conn) do
+        \\   conn:write("echo " ~ conn:read_line()? ~ "\n")?
+        \\   conn:close()
+        \\ end)?
+        \\ const k = net.connect("127.0.0.1", srv:local()?.port)?
+        \\ k:write("hi\n")?
+        \\ const line = k:read_line()?
+        \\ srv:close()
+        \\ line
+    , "echo hi");
 }

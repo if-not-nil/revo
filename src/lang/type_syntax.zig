@@ -282,11 +282,14 @@ fn StreamParser(comptime S: type) type {
                         const is_named = (cur.type == .ident or std.mem.startsWith(u8, @tagName(cur.type), "kw_")) and
                             self.peekTypeAt(1) == .colon;
 
-                        const is_optional = cur.type == .huh and self.peekTypeAt(1) == .ident and self.peekTypeAt(2) == .colon;
+                        const after_huh = self.peekTypeAt(1);
+                        const is_optional = cur.type == .huh and
+                            (after_huh == .ident or std.mem.startsWith(u8, @tagName(after_huh), "kw_")) and
+                            self.peekTypeAt(2) == .colon;
 
                         if (is_optional) {
                             const qmark_tok = self.advance();
-                            const name_tok = try self.expect(.ident);
+                            const name_tok = self.advance();
                             const colon_tok = try self.expect(.colon);
 
                             try fields.append(self.alloc, .{

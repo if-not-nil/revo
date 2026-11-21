@@ -16,10 +16,10 @@ fn serve(peer, counter) do
     peer:write("$ ")?
 
     # wait for one full line; read_line keeps appending chunks until it sees "\n".
-    match peer:read({mode = :read_line})
+    match peer:read_line()
     | {:ok, "x"} => do
       # send a final message, then close the socket so future IO becomes
-      # SocketClosed instead of reusing a dead fd.
+      # an :Closed error instead of reusing a dead fd.
       peer:write("goodbye\n")?
       peer:close()?
       return :nil
@@ -34,7 +34,7 @@ fn serve(peer, counter) do
       print("< #{line:p}")
       peer:write("#{line}\n")?
     end
-    | {:err, :SocketClosed} => do
+    | {:err, :Eof} => do
       # the other side hung up, so just close our handle and stop this fiber.
       peer:close()?
       return :nil
@@ -51,8 +51,8 @@ end
 
 
 fn srv(port) do
-  const server = net.listen(port)?
-  print("serving on #{'localhost:' ~ server.port:p}...")
+  const server = net.listen("", port)?
+  print("serving on #{'localhost:' ~ server:local()?.port:p}...")
 
   while :true do
     # accept the next connection; if none is ready, this fiber parks until the

@@ -623,20 +623,20 @@ test "repl parked metamethod resumes with correct result" {
 
 // closing a socket while a fiber parked on read must wake it with error
 // , instead of dispatching on_ready against freed SocketEntry
-test "repl closing a socket wakes a parked read with SocketClosed" {
+test "repl closing a socket wakes a parked read with Closed" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
     var env = try initTestEnv(alloc);
 
     try std.testing.expect(try env.session.evalLine(&env.out.writer,
-        \\ const srv = (net.listen(0))?
-        \\ const port = srv.port
+        \\ const srv = (net.listen("", 0))?
+        \\ const port = srv:local()?.port
         \\ const client = (net.connect("127.0.0.1", port))?
         \\ const results = chan()
         \\
         \\ spawn (fn() do
-        \\   const r = client:read({ mode = :read_some, max_bytes = 1024 })
+        \\   const r = client:read(1024)
         \\   results:send(r)
         \\ end)()
         \\
@@ -645,7 +645,7 @@ test "repl closing a socket wakes a parked read with SocketClosed" {
         \\ results:recv()
     ));
 
-    try std.testing.expect(std.mem.find(u8, env.out.written(), ":SocketClosed") != null);
+    try std.testing.expect(std.mem.find(u8, env.out.written(), ":Closed") != null);
 }
 
 test "repl spawned host connect completes" {
@@ -655,13 +655,13 @@ test "repl spawned host connect completes" {
     var env = try initTestEnv(alloc);
 
     try std.testing.expect(try env.session.evalLine(&env.out.writer,
-        \\ const srv = (net.listen(0))?
-        \\ const port = srv.port
+        \\ const srv = (net.listen("", 0))?
+        \\ const port = srv:local()?.port
         \\ const h = spawn net.connect("127.0.0.1", port)
         \\ const conn = srv:accept()?
         \\ const c = (h:join()):unwrap()
-        \\ c:send("yo\n")?
-        \\ conn:recv({ mode = :read_line })?
+        \\ c:write("yo\n")?
+        \\ conn:read_line()?
         \\ conn:close()?
         \\ c:close()?
     ));

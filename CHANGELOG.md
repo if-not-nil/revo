@@ -241,7 +241,7 @@ most breaking change yet
     ```
   - `examples/errors.rv` is the error gallery you can run
 
-- std:
+- base and std:
   - `table.freeze(t)` freezes a table
   - `revo.lex(code)` lexes source into an array of `revo.LexToken` tables
   - `stats` module -- build a table for statistics
@@ -258,6 +258,12 @@ most breaking change yet
     - `file.stat` / `fs.stat` take `follow?` (`:false` leaves symlinks alone, replacing `lstat`)
     - `fs.exists?` returns plain `bool` instead of `!bool`
     - `fs.touch(path)`, `fs.copy(src, dst)`
+  - networks:
+    - udp sockets, `net.listen(host, port, {type = :udp})` with `send_to` and `recv_from`
+    - `net.server(host, port, handler)`
+    - every `net` call that waits takes `{timeout = ms}` and gives up with `{:err, :Timeout}`
+    - `net.lookup(host)`, `s:local()` and `s:remote()`, and `connect` takes host names now
+    - `read(n | :all)`, `chunk(n)` and `read_line()` on sockets
 
   ```ruby
   match revo.lex("let x = 42") | {:ok, toks} => toks[0].class | {:err, _} => :none

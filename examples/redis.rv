@@ -5,7 +5,7 @@
  $ network is still not implemented on windows because none of us have windows
 
 !#
-let srv = net.listen(1337)?
+let srv = net.listen("", 1337)?
 
 let data = {}
 
@@ -13,7 +13,7 @@ let data = {}
 fn handle(client) do
   loop do
     client:write(">> ")
-    let msg = client:read({mode = :read_line})?:trim():split(" ")
+    let msg = client:read_line()?:trim():split(" ")
 
     msg = match msg[0]
     | "ping" => "pong"

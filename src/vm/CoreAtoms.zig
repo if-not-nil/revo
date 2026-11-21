@@ -81,6 +81,7 @@ pub const CoreAtoms = enum(usize) {
     __gc,
     proc,
     rng,
+    net,
 
     pub const lastFalse = @backingInt(@This().false);
 

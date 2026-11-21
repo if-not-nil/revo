@@ -126,6 +126,7 @@ test "scheduler generic park wake resumes parked fiber" {
         0,
         fakeIoReady,
         null,
+        0,
     );
 
     try testing.expectEqual(@as(VM.Fiber.State, .waiting), vm.sched.fibers.items[1].state);

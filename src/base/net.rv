@@ -1,21 +1,116 @@
-#* tcp sockets: connect, listen, accept, write and read *#
+#*
+  tcp and udp sockets. a socket is a handle with `net` as its metatable, so `s:read(1024)` and `net.read(s, 1024)` are the same call
+  everything that waits parks the fiber, and takes `?{timeout = ms}` to give up with `{:err, :Timeout}`
+
+  an echo server, one fiber per connection:
+     net.server("", 8080, fn(conn) do
+       loop conn:write(conn:read_line()? ~ "\n")?
+     end)?
+
+  and a client for it:
+     const c = net.connect("localhost", 8080)?
+     c:write("hi\n")?
+     c:read_line()?   # "hi"
+     c:close()?
+*#
 pub declare net = {
-  #* connects to a remote host and port, returns a socket handle *#
-  connect: fn(host: string, port: number) -> !table,
-  #* listens for incoming connections on the given port, returns server socket *#
-  listen: fn(port: number, ?backlog: number...) -> !table,
-  #* accepts an incoming client connection on a server socket *#
-  accept: fn(self: table) -> !table,
-  #* writes data to the socket, returns number of bytes written *#
-  write: fn(self: table, data: string) -> !number,
-  #* reads data according to opts *#
-  read: fn(self: table, opts: net.ReadOpts) -> !string,
-  #* closes the socket *#
-  close: fn(self: table) -> !atom,
-  #* read options *#
-  ReadOpts: {
-    ?mode: :read_some | :read_all | :read_line,
-    ?max_bytes: number,
-    ?delimiter: string,
-  }
+  #*
+  connects to a host and port, `{type = :udp}` gives a connected udp socket
+     const c = net.connect("example.com", 80)?
+     const u = net.connect("127.0.0.1", 9000, {type = :udp})?
+  *#
+  connect: fn(host: string, port: number, ?opts: net.Opts) -> !resource,
+  #*
+  binds to a host and port, `""` is every interface and port 0 picks a free one. tcp listens, udp just binds
+     const l = net.listen("", 0)?
+     l:local()?.port   # whichever port it got
+     const u = net.listen("127.0.0.1", 9000, {type = :udp})?
+  *#
+  listen: fn(host: string, port: number, ?opts: net.Opts) -> !resource,
+  #*
+  listens and runs `handler(conn)` on its own fiber for every connection, gives back the listener so you can close it
+     const srv = net.server("", 8080, fn(conn) do
+       conn:write("hello!\n")?
+       conn:close()?
+     end)?
+     srv:close()?   # stops accepting
+  *#
+  server: fn(host: string, port: number, handler: function, ?opts: net.Opts) -> !resource,
+  #*
+  accepts connections until the listener closes, `handler(conn)` runs on its own fiber for each
+  `net.server` is `listen` and then this on a fiber
+     spawn net.serve(l, fn(conn) conn:close())
+  *#
+  serve: fn(self: resource, handler: function) -> !atom,
+  #*
+  waits for one connection on a listener
+     const conn = l:accept()?
+     l:accept({timeout = 100})   # {:err, :Timeout} when nobody shows up
+  *#
+  accept: fn(self: resource, ?opts: net.Opts) -> !resource,
+  #*
+  up to n bytes as soon as there are some, or everything until eof with `:all`. `{:err, :Eof}` once it's done
+     c:read(1024)?
+     c:read(:all)?   # waits for the other side to close
+  *#
+  read: fn(self: resource, n: number | :all, ?opts: net.Opts) -> !string,
+  #*
+  exactly n bytes, or `{:err, :Eof}` when the other side closes first
+     const len = c:chunk(4)?   # a 4-byte header, never 3
+  *#
+  chunk: fn(self: resource, n: number, ?opts: net.Opts) -> !string,
+  #*
+  one line without its newline, the last line can come without one
+     match c:read_line()
+     | {:ok, line} => print(line)
+     | {:err, :Eof} => print("they hung up")
+     | {:err, e} => print("read failed:", e)
+  *#
+  read_line: fn(self: resource, ?opts: net.Opts) -> !string,
+  #*
+  writes all of data, gives back how many bytes went out
+     c:write("GET / HTTP/1.0\r\n\r\n")?   # 18
+  *#
+  write: fn(self: resource, data: string, ?opts: net.Opts) -> !number,
+  #*
+  sends one udp datagram to an address
+     u:send_to({host = "127.0.0.1", port = 9000}, "ping")?
+  *#
+  send_to: fn(self: resource, to: net.Addr, data: string, ?opts: net.Opts) -> !number,
+  #*
+  waits for one udp datagram of up to n bytes, and says who sent it
+     const got = u:recv_from(512)?
+     u:send_to(got.from, "pong " ~ got.data)?
+  *#
+  recv_from: fn(self: resource, n: number, ?opts: net.Opts) -> !{data: string, from: net.Addr},
+  #*
+  the address this socket is bound to
+     net.listen("127.0.0.1", 0)?:local()?   # {host = "127.0.0.1", port = 52114}
+  *#
+  local: fn(self: resource) -> !net.Addr,
+  #*
+  the address on the other end
+     conn:remote()?.host
+  *#
+  remote: fn(self: resource) -> !net.Addr,
+  #*
+  every ipv4 address a host name points at
+     net.lookup("localhost")?   # {"127.0.0.1"}
+  *#
+  lookup: fn(host: string) -> !table<string>,
+  #* closes the socket and wakes anyone parked on it with `{:err, :Closed}` *#
+  close: fn(self: resource) -> !atom,
+  #* closes a socket you forgot about *#
+  __gc: fn(self: resource) -> :ok,
+  #* knobs for making sockets and for waiting on them *#
+  Opts: {
+    ?type: :tcp | :udp,
+    ?timeout: number,
+    ?backlog: number,
+  },
+  #* where a socket points *#
+  Addr: {
+    host: string,
+    port: number,
+  },
 }
