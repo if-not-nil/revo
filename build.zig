@@ -470,6 +470,8 @@ pub fn build(b: *Build) !void {
         const run_step = b.step("run", "run the cli");
         {
             const run_exe = b.addRunArtifact(e);
+            // for `std:` to resolve
+            run_exe.step.dependOn(b.getInstallStep());
             run_exe.addPassthruArgs();
             run_step.dependOn(&run_exe.step);
         }

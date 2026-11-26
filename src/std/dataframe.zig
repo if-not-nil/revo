@@ -1,17 +1,15 @@
 const revo = @import("revo");
-const root = @import("root.zig");
-const specs = @import("specs.zig");
+const extension = revo.extension;
 const std = @import("std");
-const table_std = @import("table.zig");
+const table_std = revo.base.table_impl;
 // const alloc_pool = @import("alloc_pool.zig");
-const Args = root.host.ArgTypes;
+const Args = extension.ArgTypes;
 
 const memory = revo.memory;
 const Value = memory.Value;
 const VM = revo.VM;
-const HostResult = root.host.HostResult;
+const HostResult = extension.HostResult;
 const Table = revo.table.Table;
-const testing = revo.lang.test_helpers;
 const table_methods = table_std.Impl;
 
 // type Dataframe = table<string, table<any>>
@@ -297,16 +295,5 @@ pub const Impl = struct {
 // zig fmt: on
 };
 
-pub const impls: []const specs.Impl = root.host.impls(Impl).val;
-
 // dataframe.group_by(Frame) -> Dataframe
 // dataframe.transpose(Frame) -> Dataframe
-
-test "frame functions and methods" {
-    try testing.topTrue("{\"foos\" = {1, 2, 3}, \"bars\" = {4, 5, 6}, \"bazzes\" = {7, 8, 9}} |> dataframe.row(1) == {\"foos\" = 2, \"bars\" = 5, \"bazzes\" = 8}");
-    try testing.topTrue("{\"foos\" = {1, 2, 3}, \"bars\" = {4, 5, 6}, \"bazzes\" = {7, 8, 9}} |> dataframe.select({\"foos\", \"bazzes\"}) == {\"foos\" = {1, 2, 3}, \"bazzes\" = {7, 8, 9}}");
-    try testing.topTrue("{\"foos\" = {1, 2, 3}, \"bars\" = {4, 5, 6}, \"bazzes\" = {7, 8, 9}} |> dataframe.len() == 3");
-    try testing.topTrue("dataframe.map({\"foos\" = {1, 2, 3}, \"bars\" = {4, 5, 6}}, \"bazzes\", fn (row) row[\"foos\"] * row[\"bars\"]) == {\"foos\" = {1, 2, 3}, \"bars\" = {4, 5, 6}, \"bazzes\" = {4, 10, 18}}");
-    try testing.topTrue("dataframe.filter({\"foos\" = {1, 2, 3, 4}, \"bars\" = {4, 5, 6, 7}}, fn (row) row[\"foos\"] % 2 == 0) == {\"foos\" = {2, 4}, \"bars\" = {5, 7}}");
-    try testing.topTrue("dataframe.sort({\"foos\" = {3, 1, 2}, \"bars\" = {4, 5, 6}}, fn (row) row[\"foos\"]) == {\"foos\" = {1, 2, 3}, \"bars\" = {5, 6, 4}}");
-}

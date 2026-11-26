@@ -2579,12 +2579,12 @@ test "parses string interpolation as sugar nodes" {
     }
 }
 
-test "lowering turns sugar into the fmt call shape" {
+test "lowering turns sugar into the format call shape" {
     const cases = [_]struct { src: []const u8, format: []const u8, nargs: usize }{
-        .{ .src = "\"hello #{name}\"", .format = "hello %v", .nargs = 2 },
-        .{ .src = "\"#{value:?} #{value:p}\"", .format = "%? %p", .nargs = 3 },
-        .{ .src = "\"100% #{x}\"", .format = "100%% %v", .nargs = 2 },
-        .{ .src = "\"\"\"\n  hello #{name}\n  \"\"\"", .format = "hello %v", .nargs = 2 },
+        .{ .src = "\"hello #{name}\"", .format = "hello %v", .nargs = 1 },
+        .{ .src = "\"#{value:?} #{value:p}\"", .format = "%? %p", .nargs = 2 },
+        .{ .src = "\"100% #{x}\"", .format = "100%% %v", .nargs = 1 },
+        .{ .src = "\"\"\"\n  hello #{name}\n  \"\"\"", .format = "hello %v", .nargs = 1 },
     };
     for (cases) |c| {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -2593,10 +2593,10 @@ test "lowering turns sugar into the fmt call shape" {
         const root = try testing.parseOne(alloc, c.src);
 
         const lowered = try @import("pipeline/interpolation.zig").lowerRoot(alloc, root);
-        try std.testing.expect(lowered.kind == .call);
-        try std.testing.expectEqualStrings("fmt", lowered.kind.call.callee.kind.ident.tok.text);
-        try std.testing.expectEqual(c.nargs, lowered.kind.call.args.len);
-        try std.testing.expectEqualStrings(c.format, lowered.kind.call.args[0].kind.string.tok.text);
+        try std.testing.expect(lowered.kind == .method_call);
+        try std.testing.expectEqualStrings(":format", lowered.kind.method_call.atom_tok.text);
+        try std.testing.expectEqual(c.nargs, lowered.kind.method_call.args.len);
+        try std.testing.expectEqualStrings(c.format, lowered.kind.method_call.object.kind.string.tok.text);
     }
     // no-interp strings fold to plain strings
     {
@@ -2618,10 +2618,10 @@ test "unknown interpolation mode is an error" {
         const alloc = arena.allocator();
         const root = try testing.parseOne(alloc, "\"#{:d}\"");
         const lowered = try @import("pipeline/interpolation.zig").lowerRoot(alloc, root);
-        try std.testing.expect(lowered.kind == .call);
-        try std.testing.expectEqualStrings("fmt", lowered.kind.call.callee.kind.ident.tok.text);
-        try std.testing.expectEqual(@as(usize, 2), lowered.kind.call.args.len);
-        try std.testing.expectEqualStrings("%v", lowered.kind.call.args[0].kind.string.tok.text);
+        try std.testing.expect(lowered.kind == .method_call);
+        try std.testing.expectEqualStrings(":format", lowered.kind.method_call.atom_tok.text);
+        try std.testing.expectEqual(@as(usize, 1), lowered.kind.method_call.args.len);
+        try std.testing.expectEqualStrings("%v", lowered.kind.method_call.object.kind.string.tok.text);
     }
 
     // ... but a mode suffix after a value must be a known one

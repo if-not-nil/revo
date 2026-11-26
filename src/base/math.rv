@@ -1,15 +1,7 @@
 #* numeric math *#
 pub declare math = {
-  #* absolute value *#
-  abs: fn(x: number) -> number,
-  #* floor of x *#
-  floor: fn(x: number) -> number,
-  #* ceiling of x *#
-  ceil: fn(x: number) -> number,
   #* square root, errors if x is negative *#
   sqrt: fn(x: number) -> number,
-  #* base raised to exponent *#
-  pow: fn(base: number, exponent: number) -> number,
   #* min of all arguments, at least one required *#
   min: fn(first: number, args: number...) -> number,
   #* max of all arguments, at least one required *#
@@ -46,8 +38,6 @@ pub declare math = {
   log: fn(x: number) -> number,
   #* e raised to x *#
   exp: fn(x: number) -> number,
-  #* sign of value (-1, 0, 1) *#
-  sign: fn(value: number) -> number,
   #* test whether two values are close within the given number of decimal places *#
   close?: fn(x: number, y: number, places: number) -> bool,
   #* pi, 3.141592653589793 *#

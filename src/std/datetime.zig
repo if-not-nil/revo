@@ -186,13 +186,11 @@ pub const Impl = struct {
     }
 };
 
-pub const impls = root.host.impls(Impl).val;
-
 const std = @import("std");
 const assert = std.debug.assert;
 const time = std.time;
 
-const revo = @import("../root.zig");
-const VM = revo.VM;
-const root = @import("root.zig");
-const HostResult = root.host.HostResult;
+const revo = @import("revo");
+const extension = revo.extension;
+const VM = extension.VM;
+const HostResult = extension.HostResult;

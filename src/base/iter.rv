@@ -1,5 +1,14 @@
-#* lazy iterators: mapping, filtering, folding and chaining *#
+#* lazy iterators *#
 pub declare iter = {
+  #*
+  wraps any iterable in a zero-arg callable
+
+
+  built-in types (string, table) get a position-based iterator
+  functions return as-is (already callable)
+  tables with __iter metamethod call __iter(obj)
+  *#
+  of: fn(obj: any) -> function,
   #*
   returns a lazy iterator that transforms each element
   an arity-2 fn receives (value, index/key); materialize with iter.collect()
@@ -49,23 +58,11 @@ pub declare iter = {
   *#
   collect: fn(iterable: any) -> table,
   #*
-  collects string/number elements from an iterable into a string
-  numbers are clamped to byte values
-     iter.collect_string(iter.filter("hello", fn(c) c != "l"))
-  *#
-  collect_string: fn(iterable: any) -> string,
-  #*
   folds/accumulates elements using function and initial value
      iter.reduce({1, 2, 3, 4}, fn(acc, x) acc + x, 0)
      iter.reduce(iter.map({1, 2}, fn(x) x * 2), fn(acc, x) acc + x, 0)
   *#
   reduce: fn(collection: any, fn: function, init: any) -> any,
-  #*
-  like reduce but without an initial value; first element seeds the fold
-  returns nil for empty collections
-     iter.fold({1, 2, 3, 4}, fn(acc, x) acc + x)
-  *#
-  fold: fn(collection: any, fn: function) -> any | :nil,
   #*
   iterates over elements, calling function for side effects, returns :ok
   an arity-2 fn receives (value, index/key)
@@ -119,11 +116,3 @@ pub declare iter = {
   *#
   sum: fn(collection: any) -> number,
 }
-
-#*
-wraps any iterable in a zero-arg callable
-built-in types (string, table) get a position-based iterator
-functions return as-is (already callable)
-tables with __iter metamethod call __iter(obj)
-*#
-pub declare to_iter = fn(obj: any) -> function

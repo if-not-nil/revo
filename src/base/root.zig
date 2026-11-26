@@ -23,6 +23,7 @@ const testing = revo.lang.test_helpers;
 pub const ffi = @import("ffi.zig");
 pub const host = @import("host.zig");
 pub const specs = @import("specs.zig");
+pub const table_impl = @import("table.zig");
 
 pub const Impl = struct {
     pub fn len(vm: *VM, val: host.ArgTypes.any) !host.HostResult {
@@ -45,18 +46,6 @@ pub const Impl = struct {
         return .data(Value.new.atom(try vm.internAtom(@import("root.zig").typeof(val, vm))));
     }
 
-    pub fn expect(vm: *VM, val: host.ArgTypes.any) !host.HostResult {
-        if (revo.isFalse(val)) return host.HostResult.Err(vm, "ExpectFailed");
-        return host.HostResult.Ok(vm, val);
-    }
-
-    pub fn expect_eq(vm: *VM, a: host.ArgTypes.any, b: host.ArgTypes.any) !host.HostResult {
-        if (vm.compare(a, b) != .eq) {
-            return host.HostResult.Err(vm, "NotEqual");
-        }
-        return host.HostResult.Ok(vm, a);
-    }
-
     pub fn sleep(vm: *VM, ms: host.ArgTypes.number) !host.HostResult {
         const n: u64 = host.numToInt(u64, ms) orelse return .errType(0, "non-negative integer", @import("root.zig").typeof(Value.new.num(ms), vm));
         try vm.schedParkCurrentForSleepMS(n);
@@ -69,11 +58,9 @@ pub const Impl = struct {
 };
 
 pub const root_impls: []const specs.Impl = host.impls(Impl).val ++ &[_]specs.Impl{
-    .{ .name = "fmt", .f = host.defineVariadic(&[_]host.ParamType{.string}, fmt) },
     .{ .name = "get_meta", .f = host.define(&[_]host.ParamType{.any}, metatable.get_meta) },
     .{ .name = "set_meta", .f = host.define(&[_]host.ParamType{ .any, .any }, metatable.set_meta) },
-    .{ .name = "set_debug", .f = host.define(&[_]host.ParamType{.table}, metatable.set_debug) },
-    .{ .name = "debug_info", .f = host.define(&[_]host.ParamType{}, debug_info_) },
+
     .{ .name = "assert", .f = host.define(&[_]host.ParamType{.any}, assert_) },
     .{ .name = "assert_eq", .f = host.define(&[_]host.ParamType{ .any, .any }, assert_eq) },
     .{ .name = "panic", .f = host.defineVariadic(&[_]host.ParamType{}, panic_) },
@@ -151,11 +138,11 @@ fn mtPrototype(target: host.ParamType, vm: *revo.VM) !Value {
     };
 }
 
-/// > fmt(format: string, args: any...) -> string
+/// > string.format(format: string, args: any...) -> string
 /// format string with %v, %?, %p specifiers
 /// %v: value (plain, strings without quotes), %?: debug (strings with quotes, tables multilined), %p: pretty (debug with colors)
-///     fmt("hello %v", "world")
-///     fmt("val: %v, dbg: %?", "x", "y")
+///     string.format("hello %v", "world")
+///     string.format("val: %v, dbg: %?", "x", "y")
 pub fn fmt(args: []const Value, vm: *VM) !host.HostResult {
     if (args.len == 0) return .errArity(0, 1);
     const format = vm.stringValue(args[0].asString().?);
@@ -224,22 +211,22 @@ test "os.args is a fresh table" {
 
 test "fmt %v formats plain" {
     try testing.topString(
-        \\ fmt("%v", 42)
+        \\ string.format("%v", 42)
     , "42");
     try testing.topString(
-        \\ fmt("%v", 1.5)
+        \\ string.format("%v", 1.5)
     , "1.5");
     try testing.topString(
-        \\ fmt("%v", "10.5")
+        \\ string.format("%v", "10.5")
     , "10.5");
     try testing.topString(
-        \\ fmt("%v", :hello)
+        \\ string.format("%v", :hello)
     , ":hello");
 }
 
 test "fmt escapes literal percent" {
     try testing.topString(
-        \\ fmt("100%%")
+        \\ string.format("100%%")
     , "100%");
 }
 
@@ -247,7 +234,7 @@ test "fmt %? uses debug rendering" {
     try testing.topString(
         \\ const mt = {__debug = fn(self) "custom-debug"}
         \\ const t = set_meta({}, mt)
-        \\ fmt("%?", t)
+        \\ string.format("%?", t)
     , "\"custom-debug\"");
 }
 
@@ -255,7 +242,7 @@ test "fmt rendering is recursive" {
     try testing.topString(
         \\ const mt = {__display = fn(self) "shown", __debug = fn(self) "debug"}
         \\ const t = set_meta({}, mt)
-        \\ fmt("%v|%?", {x = t}, {x = t})
+        \\ string.format("%v|%?", {x = t}, {x = t})
     , "{ x = shown }|{ x = \"debug\" }");
 }
 
@@ -319,7 +306,7 @@ pub fn dosuite(args: []const Value, vm: *VM) !host.HostResult {
     return .coreAtom(.nil);
 }
 
-pub fn debug_info_(args: []const Value, vm: *VM) !host.HostResult {
+pub fn info_(args: []const Value, vm: *VM) !host.HostResult {
     _ = args;
 
     // putField re-fetches the table per write, so no pointer goes stale
@@ -332,6 +319,20 @@ pub fn debug_info_(args: []const Value, vm: *VM) !host.HostResult {
 
     const out_id = try vm.tables.create();
     try vm.putField(out_id, "flags", Value.new.table(flags_id));
+
+    const build = @import("build_options");
+    const version = if (@import("builtin").mode == .debug)
+        try vm.ownValueString("revo #" ++ build.version)
+    else
+        try vm.ownValueString("revo v" ++ build.version);
+    try vm.putField(out_id, "version", version);
+    try vm.putField(out_id, "threads", Value.new.num(vm.sched.thread_count));
+
+    const features_id = try vm.tables.create();
+    inline for (.{ "ffi", "isocline", "mimalloc", "lsp_enabled", "perf" }) |feat| {
+        try vm.putField(features_id, feat, Value.new.boolean(@field(build, feat)));
+    }
+    try vm.putField(out_id, "features", Value.new.table(features_id));
 
     const fiber = vm.currentFiber();
     try vm.putField(out_id, "fiber_id", Value.new.num(fiber.id));
@@ -817,20 +818,23 @@ test "type predicates" {
     try testing.topFalse("handle?({})");
 }
 
-test "debug_info() links its nested flags table without a stale pointer" {
-    // debug_info() creates the `out` table, then creates a second `flags` table.
+test "revo.info() links its nested flags table without a stale pointer" {
+    // revo.info() creates the `out` table, then creates a second `flags` table.
     // the second create can reallocate the table pool, so `out` must be
     // fetched after it. these checks fail (or trip the allocator) if `out`
     // is written through a dangling pointer.
-    try testing.topTrue("table?(debug_info().flags)");
-    try testing.topFalse("debug_info().flags.dump");
-    try testing.topTrue("number?(debug_info().stack_depth)");
+    try testing.topTrue("table?(revo.info().flags)");
+    try testing.topFalse("revo.info().flags.dump");
+    try testing.topTrue("number?(revo.info().stack_depth)");
+    try testing.topTrue("revo.info().version:starts_with?('revo ')");
+    try testing.topTrue("revo.info().threads >= 1");
+    try testing.topTrue("table?(revo.info().features)");
 }
 
 test "array sort" {
     try testing.topNumber("{3, 1, 2}:sort():at(0)", 1);
     try testing.topNumber("{3, 1, 2}:sort():at(2)", 3);
-    try testing.topNumber("{1, 5, 3}:sort_by(fn(a, b) a > b):at(0)", 5);
+    try testing.topNumber("{1, 5, 3}:sort(fn(a) 0 - a):at(0)", 5);
 }
 
 test "array transform" {
@@ -839,10 +843,11 @@ test "array transform" {
     try testing.topNumber("iter.sum({1, 2, 1, 3, 2}:unique())", 6);
 }
 
-test "string table conversion" {
-    try testing.topNumber("len(\"abc\":table())", 3);
-    try testing.topNumber("\"a\":ascii()", 97);
-    try testing.topNumber("\"Hello\":ascii()", 72);
+test "string chars and bytes" {
+    try testing.topNumber("len(\"abc\":chars())", 3);
+    try testing.topNumber("\"a\":byte()", 97);
+    try testing.topNumber("\"Hello\":byte()", 72);
+    try testing.topString("string.char(104) ~ string.char(105)", "hi");
 }
 
 test "array flatten" {
@@ -904,15 +909,4 @@ test "Hosts register as functions" {
     try testing.topType("number", .table);
     try testing.topType("assert", .function);
     try testing.topTrue("assert(typeof(len) == :function)");
-}
-
-test "expect" {
-    try testing.topAtom(
-        \\ let r = expect(1 == 2)
-        \\ r[0]
-    , "err");
-
-    try testing.topNumber(
-        \\ expect(42)?
-    , 42);
 }

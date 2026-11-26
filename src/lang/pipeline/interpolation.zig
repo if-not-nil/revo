@@ -1,4 +1,4 @@
-//! `.interpolated` sugar to `(call fmt format args...)`
+//! `.interpolated` sugar to `(method call :format fmt args...)`
 //! , idempotent
 
 const std = @import("std");
@@ -19,7 +19,7 @@ const Lower = struct {
     }
 };
 
-/// `%` doubles inside `fmt` formats so literal percents survive
+/// `%` doubles inside `format` templates so literal percents survive
 fn appendFormatLiteral(out: *std.ArrayList(u8), alloc: std.mem.Allocator, text: []const u8) !void {
     var i: usize = 0;
     while (i < text.len) {
@@ -82,23 +82,23 @@ fn lowerOne(alloc: std.mem.Allocator, node: *Node) std.mem.Allocator.Error!*Node
         fmt_text = dedented;
     }
 
-    // synthesize `fmt("<format>", args...)` call with fake tokens
+    // synthesize `"<format>":format(args...)` call with fake tokens
     const span = node.span;
-    const fmt_tok = cst.syntheticToken("fmt", span);
+    const method_tok = cst.syntheticToken(":format", span);
     const str_tok = cst.syntheticToken(fmt_text, span);
 
     // string node text borrows fmt_text; token text is the same slice
-    var call_args = try std.ArrayList(*Node).initCapacity(alloc, args.items.len + 1);
+    var call_args = try std.ArrayList(*Node).initCapacity(alloc, args.items.len);
     errdefer call_args.deinit(alloc);
 
-    try call_args.append(alloc, try cst.allocNode(alloc, span, .{ .string = .{ .tok = str_tok } }));
     try call_args.appendSlice(alloc, args.items);
     args.deinit(alloc);
 
-    const callee = try cst.allocNode(alloc, span, .{ .ident = .{ .tok = fmt_tok } });
+    const object = try cst.allocNode(alloc, span, .{ .string = .{ .tok = str_tok } });
 
-    return cst.allocNode(alloc, span, .{ .call = .{
-        .callee = callee,
+    return cst.allocNode(alloc, span, .{ .method_call = .{
+        .object = object,
+        .atom_tok = method_tok,
         .lparen_tok = cst.syntheticToken("(", span),
         .args = try call_args.toOwnedSlice(alloc),
         .commas = &.{},
@@ -106,7 +106,7 @@ fn lowerOne(alloc: std.mem.Allocator, node: *Node) std.mem.Allocator.Error!*Node
     } });
 }
 
-test "lowers sugar to a fmt call" {
+test "lowers sugar to a format call" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
@@ -128,10 +128,10 @@ test "lowers sugar to a fmt call" {
     } });
 
     const lowered = try lowerRoot(alloc, root);
-    try std.testing.expect(lowered.kind == .call);
-    try std.testing.expectEqualStrings("fmt", lowered.kind.call.callee.kind.ident.tok.text);
-    try std.testing.expectEqual(@as(usize, 3), lowered.kind.call.args.len);
-    try std.testing.expectEqualStrings("hello %v100%% %?", lowered.kind.call.args[0].kind.string.tok.text);
+    try std.testing.expect(lowered.kind == .method_call);
+    try std.testing.expectEqualStrings(":format", lowered.kind.method_call.atom_tok.text);
+    try std.testing.expectEqual(@as(usize, 2), lowered.kind.method_call.args.len);
+    try std.testing.expectEqualStrings("hello %v100%% %?", lowered.kind.method_call.object.kind.string.tok.text);
 
     // multiline dedents the assembled format (literals + placeholders)
     const ml = try cst.allocNode(alloc, span, .{ .interpolated = .{
@@ -145,10 +145,10 @@ test "lowers sugar to a fmt call" {
         .multiline = true,
     } });
     const lowered_ml = try lowerRoot(alloc, ml);
-    try std.testing.expectEqualStrings("hello %v", lowered_ml.kind.call.args[0].kind.string.tok.text);
+    try std.testing.expectEqualStrings("hello %v", lowered_ml.kind.method_call.object.kind.string.tok.text);
 
     // idempotent: no sugar left, rerun rebuilds the same shape
     const twice = try lowerRoot(alloc, lowered);
-    try std.testing.expect(twice.kind == .call);
-    try std.testing.expectEqual(@as(usize, 3), twice.kind.call.args.len);
+    try std.testing.expect(twice.kind == .method_call);
+    try std.testing.expectEqual(@as(usize, 2), twice.kind.method_call.args.len);
 }

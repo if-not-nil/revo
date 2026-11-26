@@ -800,7 +800,7 @@ async def test_completion_basic(client: LanguageClient):
     assert "const" in labels, f"expected 'const' keyword in {labels}"
     # globals
     assert "print" in labels, f"expected 'print' in {labels}"
-    assert "fmt" in labels, f"expected 'fmt' in {labels}"
+    assert "set_meta" in labels, f"expected 'set_meta' in {labels}"
     # locals from the file
     assert "x" in labels, f"expected 'x' in {labels}"
     assert "say_hi" in labels, f"expected 'say_hi' in {labels}"

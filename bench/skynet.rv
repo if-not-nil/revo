@@ -17,4 +17,4 @@ end
 
 let root = spawn skynet(0, 1000000)
 print("Res:", root:join())
-print(fmt("took %v", (os.now() - start)/1000))
+print(string.format("took %v", (os.now() - start)/1000))

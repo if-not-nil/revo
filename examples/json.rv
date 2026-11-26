@@ -11,6 +11,8 @@
 
 !#
 
+use "std:testing"
+
 #* the entrypoint *#
 fn parse_json(s: string) -> !{number, table}
   parse(s, 0)
@@ -29,7 +31,7 @@ fn parse(s, i) do  # [ ] type inferred as :nil here
 end
 
 
-fn numeric?(c) c:len() > 0 and "-0123456789.":contains?(c)
+fn numeric?(c) c:len() > 0 and "-0123456789.":has?(c)
 
 
 fn parse_string(s, i) do
@@ -118,7 +120,7 @@ fn take(s, i, n)
 fn tag(s, i, symbol) do
   if (take(s, i, symbol:len()) == symbol)
     {:ok, symbol:len()}
-  else {:err, 'expected ':add(symbol)}
+  else {:err, 'expected ' ~ symbol}
 end
 
 
@@ -146,16 +148,16 @@ end
 
 fn ws(s, i) do
   let count = 0
-  while (i + count < s:len() and " \n":contains?(s[i + count]))
+  while (i + count < s:len() and " \n":has?(s[i + count]))
     count += 1
   count
 end
 
 
 parse_json('{ "a": 1 }')?
-  |> expect_eq({10, {"a" = 1}})
+  |> testing.expect_eq({10, {"a" = 1}})
 parse_json('[ 1, 2 ]')?
-  |> expect_eq({7, {1, 2}})
+  |> testing.expect_eq({7, {1, 2}})
 
 loop parse_json(input()?)
      |> print("#{_:p}")

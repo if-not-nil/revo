@@ -1,7 +1,7 @@
 const Args = root.host.ArgTypes;
 
 pub const Impl = struct {
-    pub fn to_iter(vm: *VM, obj: Args.any) !HostResult {
+    pub fn of(vm: *VM, obj: Args.any) !HostResult {
         const w = (try wrapIterable(vm, obj)) orelse
             return .errType(0, "iterable", typeof(obj, vm));
         if (w.isString() or w.isTable())
@@ -26,25 +26,6 @@ pub const Impl = struct {
         while (try pullStep(vm, st_id, &v, &idx))
             try (try vm.tables.get(out_id)).array.append(vm.runtime.alloc, v);
         return .data(Value.new.table(out_id));
-    }
-
-    pub fn collect_string(vm: *VM, obj: Args.any) !HostResult {
-        const st_id = toState(vm, obj) catch
-            return .errType(0, "iterable", typeof(obj, vm));
-        var buf = try std.ArrayList(u8).initCapacity(vm.runtime.alloc, 0);
-        defer buf.deinit(vm.runtime.alloc);
-        var v: Value = undefined;
-        var idx: Value = undefined;
-        while (try pullStep(vm, st_id, &v, &idx)) {
-            if (v.asString()) |s| {
-                try buf.appendSlice(vm.runtime.alloc, vm.stringValue(s));
-            } else if (v.asNumOpt()) |n| {
-                try buf.append(vm.runtime.alloc, @as(u8, @intFromFloat(std.math.clamp(@round(n), 0, 255))));
-            } else {
-                return .errType(0, "string or number", typeof(v, vm));
-            }
-        }
-        return .data(try vm.adoptValueString(try buf.toOwnedSlice(vm.runtime.alloc)));
     }
 
     pub fn index_of(vm: *VM, obj: Args.any, needle: Args.any) !HostResult {
@@ -114,25 +95,6 @@ pub const Impl = struct {
         return .data(acc);
     }
 
-    pub fn fold(vm: *VM, obj: Args.any, f: Args.function) !HostResult {
-        const st_id = toState(vm, obj) catch
-            return .errType(0, "iterable", typeof(obj, vm));
-        var acc: Value = undefined;
-        var got: bool = false;
-        var v: Value = undefined;
-        var idx: Value = undefined;
-        while (try pullStep(vm, st_id, &v, &idx)) {
-            if (!got) {
-                acc = v;
-                got = true;
-            } else {
-                acc = try vm.callFunctionParts(Value.new.function(@backingInt(f)), null, &[_]Value{ acc, v }, null);
-            }
-        }
-        if (!got) return .data(revo.Value.new.core(.nil));
-        return .data(acc);
-    }
-
     pub fn sum(vm: *VM, obj: Args.any) !HostResult {
         const st_id = toState(vm, obj) catch
             return .errType(0, "iterable", typeof(obj, vm));
@@ -147,7 +109,6 @@ pub const Impl = struct {
 };
 
 pub const impls: []const specs.Impl = root.host.impls(Impl).val ++ &[_]specs.Impl{
-    .{ .name = "to_iter", .f = root.host.define(&.{.any}, to_iter_fn) },
     .{ .name = "map", .f = root.host.define(&.{ .any, .function }, transformFn(.map)) },
     .{ .name = "filter", .f = root.host.define(&.{ .any, .function }, transformFn(.filter)) },
     .{ .name = "take", .f = root.host.define(&.{ .any, .any }, boundedFn(.take)) },
@@ -219,14 +180,6 @@ fn uniqueNext(st_id: mem.TableID, vm: *VM) !HostResult {
             return .data(v);
         }
     }
-}
-
-fn to_iter_fn(args: []const Value, vm: *VM) !HostResult {
-    const w = (try wrapIterable(vm, args[0])) orelse
-        return .errType(0, "iterable", typeof(args[0], vm));
-    if (w.isString() or w.isTable())
-        return makeSeqIterator(vm, w);
-    return .data(w);
 }
 
 const Kind = enum(usize) {
@@ -658,11 +611,11 @@ inline fn isTruthy(data: Value) bool {
 
 test "iter functions" {
     try testing.topString(
-        \\ iter.collect_string(iter.map("abc", fn(c) "x"))
+        \\ iter.join(iter.map("abc", fn(c) "x"))
     , "xxx");
 
     try testing.topString(
-        \\ iter.collect_string(iter.map("", fn(c) "x"))
+        \\ iter.join(iter.map("", fn(c) "x"))
     , "");
 
     try testing.topNumber(
@@ -771,7 +724,7 @@ test "iter lazy transforms" {
     , 14);
 
     try testing.topString(
-        \\ iter.collect_string(iter.filter("hello", fn(c) c != "l"))
+        \\ iter.join(iter.filter("hello", fn(c) c != "l"))
     , "heo");
 }
 
@@ -799,14 +752,14 @@ test "iter range" {
     , 6);
 }
 
-test "iter fold count sum" {
+test "iter reduce count sum" {
     try testing.topNumber(
-        \\ iter.fold({1, 2, 3, 4}, fn(a, x) a + x)
+        \\ iter.reduce({1, 2, 3, 4}, fn(a, x) a + x, 0)
     , 10);
 
-    try testing.topNil(
-        \\ iter.fold({}, fn(a, x) a + x)
-    );
+    try testing.topNumber(
+        \\ iter.reduce({}, fn(a, x) a + x, 0)
+    , 0);
 
     try testing.topNumber(
         \\ iter.count({1, 2, 3, 4})
@@ -893,7 +846,7 @@ test "iter Host closures can allocate tables without corrupting pools" {
 
 test "iter method chaining" {
     try testing.topNumber(
-        \\ to_iter({1, 2, 3, 4, 5})
+        \\ iter.of({1, 2, 3, 4, 5})
         \\   :map(fn(x) x * 2)
         \\   :filter(fn(x) x / 1.5 > 3)
         \\   :collect()

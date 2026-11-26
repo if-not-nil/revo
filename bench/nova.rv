@@ -12,9 +12,9 @@ for num in 0..20001 do
 
   if num == sum do
     found += 1
-    print(fmt("found %v (%vth perfect number)", num, found))
+    print(string.format("found %v (%vth perfect number)", num, found))
   end
 end
 
-print(fmt("found %v perfect numbers", found))
-print(fmt("took %v", (os.now() - start)/1000))
+print(string.format("found %v perfect numbers", found))
+print(string.format("took %v", (os.now() - start)/1000))

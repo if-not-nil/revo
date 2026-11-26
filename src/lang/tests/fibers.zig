@@ -62,7 +62,7 @@ test "sleep join values are preserved per handle" {
 test "spawn and join nest inside iterator maps" {
     try t.topNumber(
         \\ const pmap = fn(collection, func)
-        \\   (collection |> to_iter)
+        \\   iter.of(collection)
         \\   :map(fn(x) spawn func(x))
         \\   :map(fn(x) x:join()):collect()
         \\ const r = pmap({10, 20, 30}, fn(x) x * 2)
@@ -74,7 +74,7 @@ test "spawn snapshots loop iteration values" {
     try t.topNumber(
         \\ let hs = {}
         \\ for i in 0..5 do hs:push(spawn (fn(x) x)(i)) end
-        \\ const r = (hs |> to_iter):map(fn(h) h:join()):collect()
+        \\ const r = iter.of(hs):map(fn(h) h:join()):collect()
         \\ r[0] + r[1] + r[2] + r[3] + r[4]
     , 10);
 }

@@ -1,25 +1,9 @@
 const Args = root.host.ArgTypes;
 
 pub const Impl = struct {
-    pub fn abs(vm: *VM, x: Args.number) !HostResult {
-        _ = vm;
-        return .data(Value.new.num(@abs(x)));
-    }
-    pub fn floor(vm: *VM, x: Args.number) !HostResult {
-        _ = vm;
-        return .data(Value.new.num(@floor(x)));
-    }
-    pub fn ceil(vm: *VM, x: Args.number) !HostResult {
-        _ = vm;
-        return .data(Value.new.num(@ceil(x)));
-    }
     pub fn sqrt(vm: *VM, x: Args.number) !HostResult {
         _ = vm;
         return .data(Value.new.num(@sqrt(x)));
-    }
-    pub fn pow(vm: *VM, base: Args.number, exponent: Args.number) !HostResult {
-        _ = vm;
-        return .data(Value.new.num(std.math.pow(f64, base, exponent)));
     }
     pub fn sin(vm: *VM, x: Args.number) !HostResult {
         _ = vm;
@@ -85,10 +69,6 @@ pub const Impl = struct {
         _ = vm;
         return .data(Value.new.num(@exp(x)));
     }
-    pub fn sign(vm: *VM, x: Args.number) !HostResult {
-        _ = vm;
-        return .data(Value.new.num(std.math.sign(x)));
-    }
     pub fn @"close?"(vm: *VM, x: Args.number, y: Args.number, places: Args.number) !HostResult {
         _ = vm;
         const tolerance = 1.0 / std.math.pow(f64, 10, places);
@@ -125,19 +105,14 @@ fn maxFn(args: []const Value, _: *VM) !HostResult {
 }
 
 test "math library" {
-    try testing.topNumber("math.abs(-5)", 5);
     try testing.topNumber("math.pi()", std.math.pi);
-    try testing.topNumber("math.abs(5)", 5);
-    try testing.topNumber("math.floor(3.7)", 3);
-    try testing.topNumber("math.ceil(3.2)", 4);
     try testing.topNumber("math.sqrt(4)", 2);
-    try testing.topNumber("math.pow(2, 3)", 8);
     try testing.topNumber("math.min(1, 2, 3)", 1);
     try testing.topNumber("math.max(1, 2, 3)", 3);
     try testing.topNumber("math.hypot(3, 4)", 5.0);
-    try testing.topNumber("math.sign(-0.15)", -1);
     try testing.topTrue("math.close?(1.5, 1.5004, 3)");
     try testing.topFalse("math.close?(1.5, 1.5004, 4)");
+    try testing.topNumber("2 ^ 3", 8);
 }
 
 const std = @import("std");

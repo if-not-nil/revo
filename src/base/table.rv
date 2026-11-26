@@ -21,10 +21,8 @@ pub declare table = {
   key: fn<V>(self: table<V>, key: any) -> V | :undef,
   #* the array part's last element *#
   last: fn(self: table) -> any,
-  #*
-  whether a key exists, metatable-ignoring
-  *#
-  key?: fn(self: table, key: any) -> bool,
+  #* whether a key exists, metatable-ignoring *#
+  has_key?: fn(self: table, key: any) -> bool,
   #* sets value without metamethods *#
   rawset: fn(self: table, key: any, value: any) -> table,
   #* sets the metatable of the table, `:undef` clears it *#
@@ -56,14 +54,12 @@ pub declare table = {
   later values overwrite earlier ones
   *#
   merge: fn<K, V>(self: table<K, V>, other: table<K, V>) -> table<K, V>,
-  #* sorts table array part in ascending order (numbers < strings) *#
-  sort: fn<T>(self: table<T>) -> table<T>,
-  #* sorts table array part using comparison function fn(a, b) -> bool (true if a < b) *#
-  sort_by: fn(self: table, fn: function) -> table,
+  #* sorts the array part in place, by key(element) when you pass one *#
+  sort: fn<T>(self: table<T>, ?key: function) -> table<T>,
   #* reverses table array part in place *#
   reverse: fn<T>(self: table<T>) -> table<T>,
-  #* checks if table contains value *#
-  contains?: fn(self: table, value: any) -> bool,
+  #* checks if the array part holds a value *#
+  has?: fn(self: table, value: any) -> bool,
   #* returns total length of table (array part + keyed entries) *#
   len: fn(self: table) -> number,
   #* returns length of table array part only *#

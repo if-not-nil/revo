@@ -185,7 +185,7 @@ pub fn findStdDir(io: std.Io, alloc: std.mem.Allocator) ?[]u8 {
 
     var cur: []const u8 = exe_dir;
     while (true) {
-        for ([_][]const u8{ "lib/revo/std", "lib/std" }) |sub| {
+        for ([_][]const u8{ "lib/revo/std", "lib/std", "zig-out/lib/std" }) |sub| {
             const dir = std.Io.Dir.path.join(alloc, &.{ cur, sub }) catch return null;
             const sentinel = std.Io.Dir.path.join(alloc, &.{ dir, "std.rv" }) catch {
                 alloc.free(dir);

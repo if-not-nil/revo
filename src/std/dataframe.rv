@@ -1,28 +1,36 @@
-#* dataframe functions *#
-pub declare dataframe = {
-  #type Dataframe = table<string, table<any>>
-  #*
-  returns the length of the dataframe, ensuring column lengths are equal
-  *#
+#! dataframe functions !#
+
+const testing = import("std:testing")
+
+const native: {
+  #* returns the length of the dataframe, ensuring column lengths are equal *#
   len: fn(input: table<string, table<any>>) -> number,
-  #*
-  returns the dataframe row at the given index
-  *#
+  #* returns the dataframe row at the given index *#
   row: fn(input: table<string, table<any>>, idx: number) -> table<string, any>,
-  #*
-  selects only the given columns for a new dataframe, in the input order
-  *#
+  #* selects only the given columns for a new dataframe, in the input order *#
   select: fn(input: table<string, table<any>>, columns: table<string>) -> table<string, table<any>>,
-  #*
-  maps a predicate function over the rows of the dataframe to a new column with the given column name
-  *#
+  #* maps a function over the rows to a new column with the given name *#
   map: fn(input: table<string, table<any>>, new_col: string, fn: function) -> table<string, table<any>>,
-  #*
-  filters a dataframe by mapping a predicate function over the rows of the dataframe and keeping only the rows which return :true
-  *#
+  #* keeps only the rows where the function returns something truthy *#
   filter: fn(input: table<string, table<any>>, fn: function) -> table<string, table<any>>,
-  #*
-  sorts a dataframe using the result of a given function mapped over the dataframe's rows
-  *#
+  #* sorts the rows by the result of the given function *#
   sort: fn(input: table<string, table<any>>, fn: function) -> table<string, table<any>>,
-}
+} = __internal_native("dataframe")
+
+pub const len = native.len
+pub const row = native.row
+pub const select = native.select
+pub const map = native.map
+pub const filter = native.filter
+pub const sort = native.sort
+
+test "dataframe functions and methods" do
+  testing.expect_all({
+    row({"foos" = {1, 2, 3}, "bars" = {4, 5, 6}, "bazzes" = {7, 8, 9}}, 1) == {"foos" = 2, "bars" = 5, "bazzes" = 8},
+    select({"foos" = {1, 2, 3}, "bars" = {4, 5, 6}, "bazzes" = {7, 8, 9}}, {"foos", "bazzes"}) == {"foos" = {1, 2, 3}, "bazzes" = {7, 8, 9}},
+    len({"foos" = {1, 2, 3}, "bars" = {4, 5, 6}, "bazzes" = {7, 8, 9}}) == 3,
+    map({"foos" = {1, 2, 3}, "bars" = {4, 5, 6}}, "bazzes", fn (r) r["foos"] * r["bars"]) == {"foos" = {1, 2, 3}, "bars" = {4, 5, 6}, "bazzes" = {4, 10, 18}},
+    filter({"foos" = {1, 2, 3, 4}, "bars" = {4, 5, 6, 7}}, fn (r) r["foos"] % 2 == 0) == {"foos" = {2, 4}, "bars" = {5, 7}},
+    sort({"foos" = {3, 1, 2}, "bars" = {4, 5, 6}}, fn (r) r["foos"]) == {"foos" = {1, 2, 3}, "bars" = {5, 6, 4}},
+  })?
+end

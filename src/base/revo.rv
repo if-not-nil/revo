@@ -70,8 +70,28 @@ pub declare revo = {
   },
   #* lex source into an array of revo.LexToken tables *#
   lex: fn(code: string) -> !table<revo.LexToken>/revo.EvalError,
-  #* version of your revo installation, like "revo v1.2.3" *#
-  version: fn() -> string,
-  #* worker thread count (see --threads) *#
-  threads: fn() -> number,
+  Info: {
+    #* like "revo v1.2.3", or "revo #abc1234" for a debug build *#
+    version: string,
+    #* worker thread count (see --threads) *#
+    threads: number,
+    #* build features that are on: {ffi, isocline, ...} *#
+    features: table<string, bool>,
+    flags: {dump: bool, trace: bool, instr: bool, stack: bool},
+    fiber_id: number,
+    pc: number,
+    stack_depth: number,
+    frame_depth: number,
+    program_len: number,
+    has_debug_info: bool,
+    source_name: string | :nil,
+    source: string | :nil,
+    span_count: number,
+    panic_message: string | :nil,
+    runtime_message: string | :nil,
+  },
+  #* about this interpreter *#
+  info: fn() -> revo.Info,
+  #* sets debug flags from a table (all fields default to :false) *#
+  debug: fn(flags: {dump: bool?, trace: bool?, instr: bool?, stack: bool?}) -> :ok,
 }

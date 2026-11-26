@@ -128,21 +128,11 @@ pub const Impl = struct {
         }
         return HostResult.Ok(vm, Value.new.table(tid));
     }
-
-    pub fn version(vm: *VM) !HostResult {
-        const v = @import("build_options").version;
-        return if (@import("builtin").mode == .debug)
-            .data(try vm.ownValueString("revo #" ++ v))
-        else
-            .data(try vm.ownValueString("revo v" ++ v));
-    }
-
-    pub fn threads(vm: *VM) !HostResult {
-        return .data(Value.new.num(vm.sched.thread_count));
-    }
 };
 
 pub const impls: []const specs.Impl = root.host.impls(Impl).val ++ &[_]specs.Impl{
+    .{ .name = "info", .f = root.host.define(&.{}, root.info_) },
+    .{ .name = "debug", .f = root.host.define(&.{.table}, @import("metatable.zig").set_debug) },
     .{
         .name = "load",
         .f = if (freestanding) root.host.defineStubVariadic(&.{.string}) else root.host.defineVariadic(&.{.string}, load),
@@ -229,7 +219,7 @@ test "eval diags" {
         \\ match revo.eval("1 + * 2") | {:ok, _} => -1 | {:err, e} => e.column
     , 7);
     try testing.topAtom(
-        \\ match revo.eval("1 + * 2") | {:ok, _} => :unexpected_ok | {:err, e} => e.rendered:contains?("1 + * 2")
+        \\ match revo.eval("1 + * 2") | {:ok, _} => :unexpected_ok | {:err, e} => e.rendered:has?("1 + * 2")
     , "true");
     try testing.topNumber(
         \\ match revo.eval("let x = )") | {:ok, _} => :unexpected_ok | {:err, e} => e.line

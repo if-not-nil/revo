@@ -64,21 +64,22 @@ pub const Impl = struct {
         return .data(try vm.adoptValueStringNoDedup(duped));
     }
 
-    pub fn table(vm: *VM, self: Args.string) !HostResult {
+    pub fn chars(vm: *VM, self: Args.string) !HostResult {
         const str = vm.stringValue(@backingInt(self));
-        var chars = try std.ArrayList(Value).initCapacity(vm.runtime.alloc, str.len);
-        defer chars.deinit(vm.runtime.alloc);
-        for (str) |byte| {
-            const char_str = try vm.adoptValueStringNoDedup(try vm.runtime.alloc.dupe(u8, &[_]u8{byte}));
-            try chars.append(vm.runtime.alloc, char_str);
+        var out = try std.ArrayList(Value).initCapacity(vm.runtime.alloc, str.len);
+        defer out.deinit(vm.runtime.alloc);
+        for (str) |b| {
+            const one = try vm.adoptValueStringNoDedup(try vm.runtime.alloc.dupe(u8, &[_]u8{b}));
+            try out.append(vm.runtime.alloc, one);
         }
-        return .data(try vm.tableOfSlice(chars.items));
+        return .data(try vm.tableOfSlice(out.items));
     }
 
-    pub fn ascii(vm: *VM, self: Args.string) !HostResult {
+    pub fn byte(vm: *VM, self: Args.string, idx: Args.Optional(.number, 0)) !HostResult {
         const str = vm.stringValue(@backingInt(self));
-        if (str.len == 0) return .errType(0, "non-empty string", "empty string");
-        return .data(Value.new.num(str[0]));
+        const i = root.host.numToInt(usize, idx.value) orelse return .errType(1, "non-negative integer", "invalid integer");
+        if (i >= str.len) return .data(revo.Value.new.core(.undef));
+        return .data(Value.new.num(str[i]));
     }
 
     pub fn index_of(vm: *VM, self: Args.string, search: Args.string) !HostResult {
@@ -87,14 +88,14 @@ pub const Impl = struct {
         if (std.mem.find(u8, str, s)) |idx| {
             return .data(Value.new.num(idx));
         }
-        return .data(revo.Value.new.core(.nil));
+        return .data(revo.Value.new.core(.undef));
     }
 
-    pub fn of_ascii(vm: *VM, n: Args.number) !HostResult {
+    pub fn char(vm: *VM, n: Args.number) !HostResult {
         const code: u32 = root.host.numToInt(u32, n) orelse return .errType(0, "non-negative integer", "invalid integer");
         if (code > 127) return .other("ASCII code out of range");
-        const char = try vm.runtime.alloc.dupe(u8, &[_]u8{@as(u8, @truncate(code))});
-        return .data(try vm.adoptValueString(char));
+        const one = try vm.runtime.alloc.dupe(u8, &[_]u8{@as(u8, @truncate(code))});
+        return .data(try vm.adoptValueString(one));
     }
 
     pub fn join(vm: *VM, tbl: Args.table, sep: Args.string) !HostResult {
@@ -146,7 +147,7 @@ pub const Impl = struct {
         return root.string_(&.{arg}, vm);
     }
 
-    pub fn @"contains?"(vm: *VM, self: Args.string, arg: Args.string) !HostResult {
+    pub fn @"has?"(vm: *VM, self: Args.string, arg: Args.string) !HostResult {
         const str = vm.stringValue(@backingInt(self));
         const search = vm.stringValue(@backingInt(arg));
         return ._bool(std.mem.find(u8, str, search) != null);
@@ -165,8 +166,8 @@ pub const Impl = struct {
     pub fn @"upper?"(vm: *VM, self: Args.string) !HostResult {
         const str = vm.stringValue(@backingInt(self));
         if (str.len == 0) return ._bool(false);
-        for (str) |char| {
-            if (!std.ascii.isUpper(char)) return ._bool(false);
+        for (str) |c| {
+            if (!std.ascii.isUpper(c)) return ._bool(false);
         }
         return ._bool(true);
     }
@@ -174,8 +175,8 @@ pub const Impl = struct {
     pub fn @"lower?"(vm: *VM, self: Args.string) !HostResult {
         const str = vm.stringValue(@backingInt(self));
         if (str.len == 0) return ._bool(false);
-        for (str) |char| {
-            if (!std.ascii.isLower(char)) return ._bool(false);
+        for (str) |c| {
+            if (!std.ascii.isLower(c)) return ._bool(false);
         }
         return ._bool(true);
     }
@@ -183,8 +184,8 @@ pub const Impl = struct {
     pub fn @"alnum?"(vm: *VM, self: Args.string) !HostResult {
         const str = vm.stringValue(@backingInt(self));
         if (str.len == 0) return ._bool(false);
-        for (str) |char| {
-            if (!std.ascii.isAlphanumeric(char)) return ._bool(false);
+        for (str) |c| {
+            if (!std.ascii.isAlphanumeric(c)) return ._bool(false);
         }
         return ._bool(true);
     }
@@ -192,8 +193,8 @@ pub const Impl = struct {
     pub fn @"alpha?"(vm: *VM, self: Args.string) !HostResult {
         const str = vm.stringValue(@backingInt(self));
         if (str.len == 0) return ._bool(false);
-        for (str) |char| {
-            if (!std.ascii.isAlphabetic(char)) return ._bool(false);
+        for (str) |c| {
+            if (!std.ascii.isAlphabetic(c)) return ._bool(false);
         }
         return ._bool(true);
     }
@@ -201,8 +202,8 @@ pub const Impl = struct {
     pub fn @"whitespace?"(vm: *VM, self: Args.string) !HostResult {
         const str = vm.stringValue(@backingInt(self));
         if (str.len == 0) return ._bool(false);
-        for (str) |char| {
-            if (!std.ascii.isWhitespace(char)) return ._bool(false);
+        for (str) |c| {
+            if (!std.ascii.isWhitespace(c)) return ._bool(false);
         }
         return ._bool(true);
     }
@@ -210,14 +211,16 @@ pub const Impl = struct {
     pub fn @"punct?"(vm: *VM, self: Args.string) !HostResult {
         const str = vm.stringValue(@backingInt(self));
         if (str.len == 0) return ._bool(false);
-        for (str) |char| {
-            if (!std.ascii.isPunctuation(char)) return ._bool(false);
+        for (str) |c| {
+            if (!std.ascii.isPunctuation(c)) return ._bool(false);
         }
         return ._bool(true);
     }
 };
 
-pub const impls = root.host.impls(Impl).val;
+pub const impls: []const root.specs.Impl = root.host.impls(Impl).val ++ &[_]root.specs.Impl{
+    .{ .name = "format", .f = root.host.defineVariadic(&[_]root.host.ParamType{.string}, root.fmt) },
+};
 
 test "string metatable" {
     try testing.topString("\"hello\"[0..2]", "he");
@@ -231,15 +234,19 @@ test "string metatable" {
 }
 
 test "string methods" {
-    try testing.topTrue("\"hello\":contains?(\"ell\")");
-    try testing.topFalse("\"hello\":contains?(\"xyz\")");
+    try testing.topTrue("\"hello\":has?(\"ell\")");
+    try testing.topFalse("\"hello\":has?(\"xyz\")");
     try testing.topTrue("\"HELLO\":upper?()");
     try testing.topFalse("\"Hello\":upper?()");
     try testing.topTrue("\"hello\":lower?()");
     try testing.topFalse("\"Hello\":lower?()");
-    try testing.topFalse("\"hello\":contains?(\"xyz\")");
+    try testing.topFalse("\"hello\":has?(\"xyz\")");
     try testing.topNumber("\"hello\":index_of(\"ll\")", 2);
-    try testing.topString("string.of_ascii(97)", "a");
+    try testing.topAtom("\"hello\":index_of(\"zz\")", "undef");
+    try testing.topString("string.char(97)", "a");
+    try testing.topNumber("\"a\":byte()", 97);
+    try testing.topNumber("\"hello\":byte(1)", 101);
+    try testing.topAtom("\"hello\":byte(9)", "undef");
     try testing.topString("'hello':upper()", "HELLO");
     try testing.topNumber("'hello':index_of('el')", 1);
     try testing.expectSemanticError("'hello':index_of(42)");

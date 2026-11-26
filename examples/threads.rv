@@ -7,7 +7,7 @@ try `revo --threads=4 ./threads.rv`
 and `revo --threads=2 ./threads.rv`
 !#
 
-if (revo.threads() == 1)
+if (revo.info().threads == 1)
   print("""
   wait! you only have one thread dedicated to revo.
   you should run this with the --threads=4 flag instead
@@ -43,11 +43,11 @@ jobs:push(spawn worker("bob"))
 jobs:push(spawn worker("carol"))
 jobs:push(spawn worker("dave"))
 
-for i in..(revo.threads() - 4)
+for i in..(revo.info().threads - 4)
   jobs:push(spawn worker("#{i}"))
 
 for job in jobs do
   job:join()
 end
 
-print("on #{revo.threads()} threads, #{math.max(revo.threads(), 4)} jobs were completed in #{os.now() - start}ms")
+print("on #{revo.info().threads} threads, #{math.max(revo.info().threads, 4)} jobs were completed in #{os.now() - start}ms")

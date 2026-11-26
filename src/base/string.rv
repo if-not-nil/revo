@@ -31,33 +31,33 @@ pub declare string = {
   #* reverses the string *#
   reverse: fn(self: string) -> string,
   #*
-  converts string to table of characters
-  
+  chars of the string, one-char strings
+
   ```
-  "asdf":table() => {"a", "s", "d", "f"}
+  "asdf":chars() => {"a", "s", "d", "f"}
   ```
   *#
-  table: fn(self: string) -> table<string>,
+  chars: fn(self: string) -> table<string>,
   #*
-  returns ASCII code of first character
-  
+  the byte at index `i`, 0 when you leave it out
+
   ```
-  "a":ascii() => 97
+  "a":byte() => 97
   ```
   *#
-  ascii: fn(self: string) -> number,
+  byte: fn(self: string, ?i: number) -> number | :undef,
   #* checks if string contains substring *#
-  contains?: fn(self: string, substr: string) -> bool,
-  #* ret 0-based index of substring or nil *#
-  index_of: fn(self: string, substr: string) -> number|:nil,
+  has?: fn(self: string, substr: string) -> bool,
+  #* ret 0-based index of substring or :undef *#
+  index_of: fn(self: string, substr: string) -> number|:undef,
   #*
-  creates string from ASCII code(s)
-  
+  the one-char string for a byte value
+
   ```
-  of_ascii(97) => "a"
+  string.char(97) => "a"
   ```
   *#
-  of_ascii: fn(code: number) -> string,
+  char: fn(code: number) -> string,
   #* joins table elements into string with separator *#
   join: fn(table: table<string>, sep: string) -> string,
   #* converts value to string: string(x) *#
@@ -66,4 +66,6 @@ pub declare string = {
   concat: fn(self: string, other: string) -> string,
   #* repeats string n times *#
   repeat: fn(self: string, n: number) -> string,
+  #* formats a string with `%v` (plain), `%?` (debug) and `%p` (pretty) specifiers *#
+  format: fn(self: string, args: any...) -> string,
 }

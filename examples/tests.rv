@@ -17,20 +17,26 @@
   ιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιιι
 
 !#
+
+use "std:testing"
+
 fn add(a, b) a + b
 
 
 fn multiply(a, b) a * b
 
 
+fn sub(a, b) a - b
+
+
 suite "add" do
   test "addition" do
-    expect(add(20, 22) == 42)?
-    expect(add(20, 22) != 22)?
+    testing.expect(add(20, 22) == 42)?
+    testing.expect(add(20, 22) != 22)?
   end
 
   test/skip "adds two tables" do
-    expect(add({1, 2}, {3, 4}) == {4, 6})?
+    testing.expect(add({1, 2}, {3, 4}) == {4, 6})?
   end
 end
 
@@ -38,22 +44,22 @@ end
 
 # you can also skip tests
 test/skip "subtraction (not implemented)" do
-  expect(sub(2, 3) == 5)?
+  testing.expect(sub(2, 3) == 5)?
 end
 
 # you can combine them into suites just like this
 suite "math operations" do
   test "addition" do
-    expect(add(1, 1) == 2)?
+    testing.expect(add(1, 1) == 2)?
   end
 
   test "multiply" do
-    expect(multiply(3, 4) == 12)?
+    testing.expect(multiply(3, 4) == 12)?
   end
 end
 
 test "fails" do
-  expect(add(1, 1) == 42)?
+  testing.expect(add(1, 1) == 42)?
 end
 
 suite "json" do
@@ -63,14 +69,14 @@ suite "json" do
 
   test "structure" do
     const data = mock(42)
-    expect(data.id == 42)?
-    expect(data.name == "asdf")?
+    testing.expect(data.id == 42)?
+    testing.expect(data.name == "asdf")?
   end
 
   test "structure multiple" do
     for i in 0..10 do
       const data = mock(i)
-      expect(data.id == i)?
+      testing.expect(data.id == i)?
     end
   end
 end
@@ -85,11 +91,11 @@ assert(x == :nil)?
 ##
 test/fuzz "json" fn(data: table) do
 	const d = json.encode(data)
-	expect(d:decode() == data?)
+	testing.expect(d:decode() == data?)
 end
 
 test/bench "addition" do
 	const d = json.encode(data)
-	expect(d:decode() == data?)
+	testing.expect(d:decode() == data?)
 end
 ##

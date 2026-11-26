@@ -51,9 +51,9 @@ test "baselib sigs source fn shadows baselib global" {
 }
 
 test "baselib sigs variadic global keeps accepting extra args" {
-    try t.topString("fmt(\"%v\", 1, 2, 3)", "1");
+    try t.topString("string.format(\"%v\", 1, 2, 3)", "1");
     try t.expectSemanticError(
-        \\ fmt()
+        \\ string.format()
     );
 }
 
@@ -92,12 +92,9 @@ test "baselib sigs: iter surface names what the impl takes" {
     try t.expectSemanticError("iter.zip({1, 2})");
     try t.expectSemanticError("iter.count({1, 2, 3}, fn(x) x > 1, 9)");
     try t.expectSemanticError("iter.count({1, 2, 3}, 5)");
-    // `to_iter` is a global, the compiler bakes that name into `|> to_iter`.
-    // module fields are not typed, so the dead member is a runtime miss
-    try t.expectRuntimeError("iter.to_iter({1, 2})", .NotAFunction);
     try t.topAtom("iter.collect(iter.zip({1, 2}, {3, 4})) == { {1, 3}, {2, 4} }", "true");
     try t.topNumber("iter.count({1, 2, 3, 4}, fn(x) x > 2)", 2);
-    try t.topAtom("iter.collect(to_iter({1, 2})) == {1, 2}", "true");
+    try t.topAtom("iter.collect(iter.of({1, 2})) == {1, 2}", "true");
 }
 
 test "baselib sigs: local binding shadows baselib module" {
@@ -410,7 +407,7 @@ test "fmt %p does not leak escapes into a non-color host" {
     defer vm.deinit();
     vm.runtime.supports_color = false;
 
-    const src = "const s = fmt(\"%p\", 42)\ns";
+    const src = "const s = string.format(\"%p\", 42)\ns";
     _ = revo.run.runModule(&vm, "<test>", src, false) catch return error.LangFailure;
     const out = vm.mainResult();
     try std.testing.expect(out.isString());
@@ -422,7 +419,7 @@ test "fmt %p still colorizes when the host wants color" {
     defer vm.deinit();
     vm.runtime.supports_color = true;
 
-    const src = "const s = fmt(\"%p\", 42)\ns";
+    const src = "const s = string.format(\"%p\", 42)\ns";
     _ = revo.run.runModule(&vm, "<test>", src, false) catch return error.LangFailure;
     const out = vm.mainResult();
     try std.testing.expect(out.isString());

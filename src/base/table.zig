@@ -25,7 +25,7 @@ pub const Impl = struct {
         return .data(t.getRaw(k, vm) orelse revo.Value.new.core(.undef));
     }
 
-    pub fn @"key?"(vm: *VM, self: Args.table, k: Args.any) !HostResult {
+    pub fn @"has_key?"(vm: *VM, self: Args.table, k: Args.any) !HostResult {
         const t = try vm.tables.get(@backingInt(self));
         return ._bool(t.getRaw(k, vm) != null);
     }
@@ -177,39 +177,6 @@ pub const Impl = struct {
         return .data(Value.new.table(result_table));
     }
 
-    pub fn sort(vm: *VM, self: Args.table) !HostResult {
-        const tbl = try vm.tables.get(@backingInt(self));
-        if (tbl.frozen) return .other("pub records are read-only");
-        const Context = struct {
-            vm_: *VM,
-            pub fn lessThanFn(ctx: @This(), lhs: Value, rhs: Value) bool {
-                return ctx.vm_.compare(lhs, rhs) == .lt;
-            }
-        };
-        std.mem.sort(Value, tbl.array.items, Context{ .vm_ = vm }, Context.lessThanFn);
-        return .data(Value.new.table(@backingInt(self)));
-    }
-
-    pub fn sort_by(vm: *VM, self: Args.table, compare_fn: Args.function) !HostResult {
-        const tbl = try vm.tables.get(@backingInt(self));
-        if (tbl.frozen) return .other("pub records are read-only");
-        const Context = struct {
-            vm_: *VM,
-            fn_data: Value,
-            pub fn compare(ctx: @This(), a: Value, b: Value) bool {
-                const result = ctx.vm_.callFunctionParts(ctx.fn_data, null, &[_]Value{ a, b }, null) catch return false;
-                return !revo.isFalse(result);
-            }
-        };
-        std.mem.sort(
-            Value,
-            tbl.array.items,
-            Context{ .vm_ = vm, .fn_data = Value.new.function(@backingInt(compare_fn)) },
-            Context.compare,
-        );
-        return .data(Value.new.table(@backingInt(self)));
-    }
-
     pub fn reverse(vm: *VM, self: Args.table) !HostResult {
         const tbl = try vm.tables.get(@backingInt(self));
         if (tbl.frozen) return .other("pub records are read-only");
@@ -225,7 +192,7 @@ pub const Impl = struct {
         return null;
     }
 
-    pub fn @"contains?"(vm: *VM, self: Args.table, search_val: Args.any) !HostResult {
+    pub fn @"has?"(vm: *VM, self: Args.table, search_val: Args.any) !HostResult {
         const tbl = try vm.tables.get(@backingInt(self));
         return ._bool(findInArray(vm, tbl.array.items, search_val) != null);
     }
@@ -283,14 +250,64 @@ pub const Impl = struct {
         }
         return .data(Value.new.table(result_id));
     }
-
 };
 
 pub const impls: []const specs.Impl = root.host.impls(Impl).val ++ &[_]specs.Impl{
     .{ .name = "push", .f = root.host.defineVariadic(&.{.table}, push) },
+    .{ .name = "sort", .f = root.host.defineVariadic(&.{.table}, sortFn) },
     .{ .name = "get_meta", .f = root.host.define(&.{.table}, @import("metatable.zig").get_meta) },
     .{ .name = "set_meta", .f = root.host.define(&.{ .table, .any }, @import("metatable.zig").set_meta) },
 };
+
+/// sorts a table's array part in place, by value
+pub fn sortValues(vm: *VM, tid: revo.memory.TableID) !void {
+    const Context = struct {
+        vm_: *VM,
+        pub fn lessThan(ctx: @This(), lhs: Value, rhs: Value) bool {
+            return ctx.vm_.compare(lhs, rhs) == .lt;
+        }
+    };
+    std.mem.sort(Value, (try vm.tables.get(tid)).array.items, Context{ .vm_ = vm }, Context.lessThan);
+}
+
+fn sortFn(args: []const Value, vm: *VM) !HostResult {
+    if (args.len > 2) return .errArity(args.len, 2);
+    const tid = args[0].asTable() orelse return .errType(0, "table", typeof(args[0], vm));
+    const tbl = try vm.tables.get(tid);
+    if (tbl.frozen) return .other("pub records are read-only");
+
+    if (args.len == 1) {
+        try sortValues(vm, tid);
+        return .data(Value.new.table(tid));
+    }
+
+    const key = args[1];
+    if (!key.isFunction()) return .errType(1, "function", typeof(key, vm));
+
+    // key once per element
+    const Row = struct { k: Value, v: Value };
+    const n = tbl.array.items.len;
+    const rows = try vm.runtime.alloc.alloc(Row, n);
+    defer vm.runtime.alloc.free(rows);
+    const vals = try vm.runtime.alloc.alloc(Value, n);
+    defer vm.runtime.alloc.free(vals);
+
+    @memcpy(vals, tbl.array.items);
+    for (vals, 0..) |v, i| {
+        rows[i] = .{ .k = try vm.callFunctionParts(key, null, &[_]Value{v}, null), .v = v };
+    }
+    const Context = struct {
+        vm_: *VM,
+        pub fn lessThan(ctx: @This(), a: Row, b: Row) bool {
+            return ctx.vm_.compare(a.k, b.k) == .lt;
+        }
+    };
+
+    std.mem.sort(Row, rows, Context{ .vm_ = vm }, Context.lessThan);
+    const out = try vm.tables.get(tid);
+    for (out.array.items, rows[0..@min(out.array.items.len, rows.len)]) |*slot, r| slot.* = r.v;
+    return .data(Value.new.table(tid));
+}
 
 fn push(args: []const Value, vm: *VM) !HostResult {
     const table_id = args[0].asTable().?;
@@ -316,11 +333,11 @@ test "table methods" {
     try testing.topFalse("{1, 2, 3}:at?(9)");
     try testing.topFalse("{1, 2, 3}:at?(-1)");
     try testing.topNumber("{a = 1}:key(:a)", 1);
-    try testing.topTrue("{a = 1}:key?(:a)");
-    try testing.topFalse("{a = 1}:key?(:b)");
+    try testing.topTrue("{a = 1}:has_key?(:a)");
+    try testing.topFalse("{a = 1}:has_key?(:b)");
     try testing.topAtom("{a = 1}:key(:b)", "undef");
-    try testing.topTrue("{1, 2, 3}:contains?(2)");
-    try testing.topFalse("{1, 2, 3}:contains?(5)");
+    try testing.topTrue("{1, 2, 3}:has?(2)");
+    try testing.topFalse("{1, 2, 3}:has?(5)");
     try testing.topNumber("{1, 2, 3}:index_of(2)", 1);
     try testing.topNumber("iter.sum({1, 2, 3})", 6);
     try testing.topNumber("{1, 2, 3}:pop()", 3);
@@ -335,7 +352,7 @@ test "table key/at bypass metatables" {
     try testing.topAtom("set_meta({x = 1}, {__index = {y = 2}}):key(:y)", "undef");
     try testing.topNumber("set_meta({x = 1}, {__index = {y = 2}}):key(:x)", 1);
     try testing.topAtom("set_meta({x = 1}, {__index = {y = 2}}):key(:zz)", "undef");
-    try testing.topFalse("set_meta({x = 1}, {__index = {y = 2}}):key?(:y)");
+    try testing.topFalse("set_meta({x = 1}, {__index = {y = 2}}):has_key?(:y)");
 }
 
 test "table key with default" {
@@ -379,9 +396,9 @@ test "table slice" {
     try testing.topNumber("{1, 2, 3}[2..2]:len()", 0);
 }
 
-test "contains? and index_of compare string content, not ids" {
+test "has? and index_of compare string content, not ids" {
     try testing.topTrue(
-        \\ "a b c":split(" "):contains?("b")
+        \\ "a b c":split(" "):has?("b")
     );
     try testing.topNumber(
         \\ "a b c":split(" "):index_of("b")

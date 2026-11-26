@@ -1,5 +1,13 @@
-#* you already know what it is (might merge into time, idk) *#
-pub declare datetime = {
-  #* returns current date in UTC using ISO 8601 (YYYY-MM-DD) date format *#
+#!
+you already know what it is
+!#
+
+const native: {
   today: fn() -> string,
-}
+} = __internal_native("datetime")
+
+#*
+returns current date in UTC using ISO 8601 (YYYY-MM-DD) date format
+will be deprecated in favour of os.today()
+*#
+pub const today = native.today

@@ -5,6 +5,8 @@
  δ
 !#
 
+use "std:testing"
+
 #* this is a doc-comment, markdown goes here
    you can run `revo doc demo.rv` to get them in a readable markdown format *#
 fn the_basics() do
@@ -412,7 +414,7 @@ fn baselib() do
   const chained = {1, 2, 3, 4}
     |> iter.map(fn(x) x * x)
     |> iter.filter(fn(x) x > 5)
-    |> iter.fold(fn(a, b) a + b)
+    |> iter.reduce(fn(a, b) a + b, 0)
   print(chained)
 
   const summed = iter.reduce({1, 2, 3, 4}, fn(a, b) a + b, 0)
@@ -430,7 +432,7 @@ fn baselib() do
 
   # table functions
   const t = {1, 2, 3, a = 10, b = 20}
-  print(t:len(), t:key?("a"))
+  print(t:len(), t:has_key?("a"))
   const t2 = t:copy()
   print(t2)
 end
@@ -477,7 +479,7 @@ fn run_tests() do
     const r = 10
       |> fn(x) x + 5
 
-    expect_eq(r, 15)?
+    testing.expect_eq(r, 15)?
   end
 
   # suite groups related tests
@@ -486,11 +488,11 @@ fn run_tests() do
     fn mul(a, b) a * b
 
     test "multiply" do
-      expect_eq(mul(2, 3), 6)?
+      testing.expect_eq(mul(2, 3), 6)?
     end
 
     test "add" do
-      expect_eq(add(2, 3), 5)?
+      testing.expect_eq(add(2, 3), 5)?
     end
   end
 end

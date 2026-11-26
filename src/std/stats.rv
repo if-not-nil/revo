@@ -1,20 +1,16 @@
-#* statistics functions *#
-pub declare stats = {
-  #*
-  counts frequencies of elements in an array table and returns a mapping of elements to their counts
-  *#
+#! statistics functions !#
+
+const testing = import("std:testing")
+
+const native: {
+  #* counts frequencies of elements in an array table and returns a mapping of elements to their counts *#
   frequencies: fn(input: table<any>) -> table<any, number>,
-  #*
-  middle value of input data
-  *#
+  #* middle value of the input data *#
   median: fn(input: table<number>) -> number,
-  #*
-  most frequent occuring value of input data
-  *#
+  #* most frequent value of the input data *#
   mode: fn(input: table<any>) -> any,
-  #*
-  table of all statistics of the input data
-  *#
+
+  #* all statistics in one table *#
   statistics: fn(input: table<number>) -> {
     n: number,
     frequencies: table,
@@ -36,9 +32,8 @@ pub declare stats = {
     kurtosis: number,
     sample_kurtosis: number,
   },
-  #*
-  table of regression statistics of the input data
-  *#
+  #* regression statistics of two data sets *#
+
   regression: fn(input1: table<number>, input2: table<number>) -> {
     n: number,
     sum_of_products: number,
@@ -48,4 +43,40 @@ pub declare stats = {
     covariance: number,
     sample_covariance: number,
   },
-}
+} = __internal_native("stats")
+
+pub const frequencies = native.frequencies
+pub const median = native.median
+pub const mode = native.mode
+pub const statistics = native.statistics
+pub const regression = native.regression
+
+test "stats functions" do
+  testing.expect_all({
+    statistics({1, 1, 1, 2, 3, 3}).frequencies == {1 = 3, 2 = 1, 3 = 2},
+    frequencies({"hello", "world", "how say", "hello"}) == {"hello" = 2, "world" = 1, "how say" = 1},
+    statistics({1, 1, 1, 2, 3}).mean == 1.6,
+    statistics({54, 24, 36}).geomean == 36,
+    median({3, 1, 2, 1, 1}) == 1,
+    median({3, 1, 2, 1, 3, 1}) == 1.5,
+    mode({3, 1, 2, 1, 3, 1}) == 1,
+    mode({"hello", "world", "how say", "hello"}) == "hello",
+    statistics({1, 1, 2, 2}).mode == 1,
+    statistics({1.0, 2.0, 1.0, 4.0, 1.0, 4.0, 1.0, 2.0}).mean == 2.0,
+    statistics({1.5, 2.5, 2.5, 2.75, 3.25, 4.75}).stdev == 0.986893273527251,
+    statistics({1.5, 2.5, 2.5, 2.75, 3.25, 4.75}).sample_stdev == 1.0810874155219827,
+    math.close?(statistics({1.0, 2.0, 1.0, 4.0, 1.0, 4.0, 1.0, 2.0}).variance, 1.5, 6),
+    math.close?(statistics({1.0, 2.0, 1.0, 4.0, 1.0, 4.0, 1.0, 2.0}).sample_variance, 1.714285714285715, 15),
+    # skewness result in the current impl: 0.8164965809277258
+    math.close?(statistics({1.0, 2.0, 1.0, 4.0, 1.0, 4.0, 1.0, 2.0}).skewness, 0.8164965809277261, 14),
+    math.close?(statistics({1.0, 2.0, 1.0, 4.0, 1.0, 4.0, 1.0, 2.0}).sample_skewness, 1.018350154434631, 15),
+    math.close?(statistics({1.0, 2.0, 1.0, 4.0, 1.0, 4.0, 1.0, 2.0}).kurtosis, -1.0, 1),
+    # sample kurtosis result in the current impl: -0.6999999999999984
+    math.close?(statistics({1.0, 2.0, 1.0, 4.0, 1.0, 4.0, 1.0, 2.0}).sample_kurtosis, -0.7000000000000008, 14),
+    math.close?(regression({1, 2, 3, 4, 5}, {2, 3, 5, 4, 6}).slope, 0.9, 1),
+    math.close?(regression({1, 2, 3, 4, 5}, {2, 3, 5, 4, 6}).intercept, 1.3, 1),
+    math.close?(regression({1, 2, 3, 4, 5}, {2, 3, 5, 4, 6}).correlation, 0.9, 1),
+    math.close?(regression({1, 2, 3, 4, 5}, {2, 3, 5, 4, 6}).covariance, 1.8, 1),
+    math.close?(regression({1, 2, 3, 4, 5}, {2, 3, 5, 4, 6}).sample_covariance, 2.25, 1),
+  })?
+end

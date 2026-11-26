@@ -41,13 +41,13 @@ test "display formatting uses __display and falls back to __tostring" {
     try t.topString(
         \\ const mt = {__display = fn(self) "visible", __tostring = fn(self) "hidden"}
         \\ const t = set_meta({}, mt)
-        \\ fmt("%v", t)
+        \\ string.format("%v", t)
     , "visible");
 
     try t.topString(
         \\ const mt = {__tostring = fn(self) "fallback"}
         \\ const t = set_meta({}, mt)
-        \\ fmt("%v", t)
+        \\ string.format("%v", t)
     , "fallback");
 }
 
@@ -106,7 +106,7 @@ test "if-let works" {
         \\ if not (let cnt = t.count)
         \\   return :false
         \\ 
-        \\ expect_eq(cnt, 100)
+        \\ assert_eq(cnt, 100)
         \\ 
         \\ let acc = 0
         \\ 

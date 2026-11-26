@@ -242,8 +242,10 @@ pub fn compileFor(
     var loop = try locals.LoopScope.init(self, label);
     defer loop.deinit();
 
-    // wrap expression with to_iter
-    try self.emit(.load_user_global, revo.CoreAtoms.to_iter.atomId());
+    // wrap expression with iter.of
+    try self.emit(.load_builtin_global, revo.CoreAtoms.iter.atomId());
+    try self.emit(.table_get_atom, try self.vm.internAtom("of"));
+
     try self.compile(iter, true);
     try self.emit(.call, 1);
     const it_slot: LocalSlot = @intCast(self.active_registers - 1);

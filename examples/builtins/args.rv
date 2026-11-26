@@ -41,6 +41,8 @@ Output status:
 Report bugs to <https://github.com/if-not-nil/revo/issues>
 !#
 
+use "std:argparse"
+
 const result = argparse.parse(fn(p) do
   p:flag(:verbose, {short = "v", description = "enable verbose output"})
   p:option(:output, {short = "o", description = "output file"})

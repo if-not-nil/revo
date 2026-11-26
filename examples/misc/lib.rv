@@ -10,7 +10,7 @@ fn version_of_string(str) -> {:ok, Version} do
     major = res[0]?,
     minor = res[1]?,
     is_beta = fn(self) self.major < 1,
-    to_string = fn(self) fmt("%v.%v", self.major, self.minor),
+    to_string = fn(self) string.format("%v.%v", self.major, self.minor),
   }}
 end
 

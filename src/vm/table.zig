@@ -8,7 +8,7 @@
 // like 1.5 are always keyed entries
 //
 // iteration visits integer slots first in numeric order, then keyed entries
-// in insertion order. this makes `fmt("%t", t)` predictable
+// in insertion order. this makes `string.format("%t", t)` predictable
 //
 // assignment to an existing key overwrites the old value, whether it's an
 // integer slot or a keyed entry

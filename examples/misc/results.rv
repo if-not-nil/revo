@@ -7,7 +7,7 @@ print(safe_div(10, 2):unwrap())  # 5
 
 match safe_div(10, 0)
 | {:ok, v} => print(v)
-| {:err, e} => print(fmt("error: %v", e))
+| {:err, e} => print(string.format("error: %v", e))
 
 print({:ok, 42}[0] == :ok)       # :true
 print({:err, :Boom}[0] == :err)  # :true

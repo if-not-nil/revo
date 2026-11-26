@@ -47,17 +47,13 @@ pub const groups: []const Group = &.{
     Group.init("number", @embedFile("number.rv"), &.{@import("number.zig").impls}),
     Group.init("string", @embedFile("string.rv"), &.{@import("string.zig").impls}),
     Group.init("table", @embedFile("table.rv"), &.{@import("table.zig").impls}),
-    Group.init("dataframe", @embedFile("dataframe.rv"), &.{@import("dataframe.zig").impls}),
     Group.init("iter", @embedFile("iter.rv"), &.{@import("iter.zig").impls}),
     Group.init("math", @embedFile("math.rv"), &.{@import("math.zig").impls}),
-    Group.init("stats", @embedFile("stats.rv"), &.{@import("stats.zig").impls}),
     Group.init("json", @embedFile("json.rv"), &.{@import("json.zig").impls}),
-    Group.init("datetime", @embedFile("datetime.rv"), &.{@import("datetime.zig").impls}),
     Group.init("net", @embedFile("net.rv"), &.{@import("net.zig").impls}),
     Group.init("http", @embedFile("http.rv"), &.{if (http_on) @import("http.zig").impls else &.{}}),
     Group.init("revo", @embedFile("revo.rv"), &.{@import("revo.zig").impls}),
     Group.init("rng", @embedFile("rng.rv"), &.{@import("rng.zig").impls}),
-    Group.init("argparse", @embedFile("argparse.rv"), &.{@import("argparse.zig").impls}),
 };
 
 /// merged, runtime view of the baselib surface; built by `loadAllSpecs`
@@ -1267,19 +1263,6 @@ test "module doc keeps paragraphs" {
     };
     const specs = try collectSpecs(a, node, true);
     try testing.expectEqualStrings("first paragraph\n\nsecond paragraph", specs[0].module_doc);
-}
-
-test "moduleDoc finds table docs in the single file" {
-    _ = try loadAllSpecs(testing.allocator);
-    try testing.expect(moduleDoc("os").len > 0);
-    try testing.expectEqualStrings("file handles", moduleDoc("file"));
-    // `re` is std now, and it must not match the `revo` table
-    try testing.expectEqualStrings("", moduleDoc("re"));
-    try testing.expect(moduleDoc("revo").len > 0);
-    try testing.expectEqualStrings("numeric math", moduleDoc("math"));
-    try testing.expectEqualStrings("command-line arguments parsing", moduleDoc("argparse"));
-    try testing.expectEqualStrings("", moduleDoc("nosuchmod"));
-    try testing.expectEqualStrings("", moduleDoc("root"));
 }
 
 test "loadAllSpecs pairs every spec with its impl" {

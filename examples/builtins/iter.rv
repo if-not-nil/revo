@@ -32,7 +32,7 @@ for x in 0..3..10 do print(x) end
   :collect()
 # {25, 36, 49}
 
-(1..6) |> iter.fold(fn(a, b) a * b)
+iter.reduce(1..6, fn(a, b) a * b, 1)
 # 120
 
 #
@@ -85,7 +85,7 @@ for x, i in data do print(i, x) end
 # iterator is still just a value
 
 let data2 = {10, 20, 30}
-let iter2 = to_iter(data2)
+let iter2 = iter.of(data2)
 print(iter2())
 print(iter2())
 print(iter2())

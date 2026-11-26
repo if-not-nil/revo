@@ -32,7 +32,7 @@ end
 const rng: Rng = {state = os.clock(), next = rng_next}
 
 
-fn pref(a: any, b: any) fmt("%v %v", a, b)
+fn pref(a: any, b: any) string.format("%v %v", a, b)
 
 
 fn one_of(what: any, from: table|string) -> bool do
@@ -42,7 +42,7 @@ fn one_of(what: any, from: table|string) -> bool do
 end
 
 
-const NOWORD = string.of_ascii(10)
+const NOWORD = string.char(10)
 
 #* markov chain *#
 type Chain = {state: table<string, table>, starts: table, sent_starts: table, add: function, train: function, take: function}
@@ -145,13 +145,13 @@ fn chain_take(self: Chain, params: table) -> string do
           # tight punctuation should stick to the word before it
           if len(out) > 0 do
             out = out:trim()
-            out = fmt("%v%v", out, nextword)
+            out = string.format("%v%v", out, nextword)
           end else do
             out = nextword
           end
         end else do
           if len(out) > 0 do
-            out = fmt("%v %v", out, nextword)
+            out = string.format("%v %v", out, nextword)
           end else do
             out = nextword
           end

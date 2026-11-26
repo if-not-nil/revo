@@ -30,7 +30,7 @@ pub fn hover(
 
     const def_opt = try self.definition(alloc, id, pos, opts);
     if (def_opt == null) {
-        // qualified baselib member (`math.floor`): resolve through the
+        // qualified baselib member (`number.floor`): resolve through the
         // module first so duplicated names don't fall through to whichever
         // module comes first (e.g. `number.floor`)
         if (txt.moduleMemberAt(snap.text, pos)) |mod_name| {
@@ -81,7 +81,7 @@ pub fn hover(
                 }
             }
         }
-        // baselib module name (`math` in `math.floor`)
+        // baselib module name (`math` in `number.floor`)
         if (revo.base.specs.isModule(name)) {
             var buf = std.Io.Writer.Allocating.init(alloc);
             defer buf.deinit();
@@ -410,13 +410,13 @@ test "workspace hover over baselib module name shows member card" {
     var ws = try Workspace.initWithVm(&vm, alloc);
     defer ws.deinit();
 
-    const id = try ws.open("<test>", "print(math.floor(1.5))\n");
+    const id = try ws.open("<test>", "print(math.hypot(1.5, 2))\n");
     var hov = try ws.hover(alloc, id, .{ .line = 1, .character = 8 }, query_opts);
     defer if (hov) |*h| h.deinit(alloc);
     try std.testing.expect(hov != null);
     try std.testing.expect(std.mem.find(u8, hov.?.text, "module `math`") != null);
     try std.testing.expect(std.mem.find(u8, hov.?.text, "numeric math") != null);
-    try std.testing.expect(std.mem.find(u8, hov.?.text, "math.floor(x: number) -> number") != null);
+    try std.testing.expect(std.mem.find(u8, hov.?.text, "math.hypot(x: number, y: number) -> number") != null);
 }
 
 test "workspace hover over qualified member prefers its module" {
@@ -433,11 +433,12 @@ test "workspace hover over qualified member prefers its module" {
     var ws = try Workspace.initWithVm(&vm, alloc);
     defer ws.deinit();
 
-    const id = try ws.open("<test>", "print(math.floor(1.5))\n");
-    // `floor` exists in several modules; the `math.` qualifier must win
-    // over the unqualified first match (`number.floor`)
+    const id = try ws.open("<test>", "print(table.len({}))\n");
+    // `len` exists in several modules; the `table.` qualifier must win
+    // over the unqualified first match (`string.len`)
     var hov = try ws.hover(alloc, id, .{ .line = 1, .character = 13 }, query_opts);
     defer if (hov) |*h| h.deinit(alloc);
     try std.testing.expect(hov != null);
-    try std.testing.expect(std.mem.find(u8, hov.?.text, "math.floor(x: number) -> number") != null);
+    try std.testing.expect(std.mem.find(u8, hov.?.text, "table.len") != null);
+    try std.testing.expect(std.mem.find(u8, hov.?.text, "string.len") == null);
 }

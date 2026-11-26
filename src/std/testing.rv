@@ -1,0 +1,29 @@
+#! assertions for tests, all return results instead of panicking !#
+
+#*
+gives the value back as `{:ok, v}`, or `{:err, :ExpectFailed}` when it is falsy
+
+use `?` on it to stop the test right there
+*#
+pub fn expect(value: any) -> !any/:ExpectFailed do
+  match value
+  | v when v => {:ok, v}
+  | _ => {:err, :ExpectFailed}
+end
+
+#*
+gives the first value back as `{:ok, a}`, or `{:err, :NotEqual}` when the two
+are not equal
+*#
+pub fn expect_eq(a: any, b: any) -> !any/:NotEqual do
+  match a == b
+  | :true => {:ok, a}
+  | _ => {:err, :NotEqual}
+end
+
+#* like `expect` applied to each one value *#
+pub fn expect_all(list: table) -> !table/:ExpectFailed do
+  match list:all?(fn(v) v)
+  | :true => {:ok, list}
+  | _ => {:err, :ExpectFailed}
+end

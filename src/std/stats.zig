@@ -1,17 +1,15 @@
 const revo = @import("revo");
-const root = @import("root.zig");
-const specs = @import("specs.zig");
+const extension = revo.extension;
 const std = @import("std");
-const table_std = @import("table.zig");
+const table_std = revo.base.table_impl;
 // const alloc_pool = @import("alloc_pool.zig");
-const Args = root.host.ArgTypes;
+const Args = extension.ArgTypes;
 
 const math = std.math;
 const memory = revo.memory;
 const Value = memory.Value;
 const VM = revo.VM;
-const HostResult = root.host.HostResult;
-const testing = revo.lang.test_helpers;
+const HostResult = extension.HostResult;
 const table_methods = table_std.Impl;
 
 //
@@ -427,11 +425,10 @@ pub const Impl = struct {
             .err => |e| return .{ .err = e },
         };
 
-        // can safely unwrap because sort() does not return an error
-        const res = (try table_methods.sort(vm, @fromBackingInt(@intCast(copied_table_id)))).ok.asTable().?;
+        try table_std.sortValues(vm, @intCast(copied_table_id));
 
         // good hygiene to drill the latest id you have
-        const sorted_table = try vm.tables.get(res);
+        const sorted_table = try vm.tables.get(@intCast(copied_table_id));
         const n: usize = sorted_table.array.items.len;
 
         if (n == 0) {
@@ -587,48 +584,3 @@ pub const Impl = struct {
         return .data(Value.new.table(result_table_id));
     }
 };
-
-pub const impls: []const specs.Impl = root.host.impls(Impl).val;
-
-test "stats methods" {
-    try testing.topTrue("{1, 1, 1, 2, 3, 3} |> stats.statistics(_).frequencies == {1=3, 2=1, 3=2}");
-    try testing.topTrue("{\"hello\", \"world\", \"how say\", \"hello\",} |> stats.frequencies() == {\"hello\"=2, \"world\"=1, \"how say\"=1}");
-    try testing.topTrue("{1, 1, 1, 2, 3} |> stats.statistics(_).mean == 1.6");
-    try testing.topTrue("{54, 24, 36} |> stats.statistics(_).geomean == 36");
-    try testing.topTrue("{3, 1, 2, 1, 1} |> stats.statistics(_).median == 1");
-    try testing.topTrue("{3, 1, 2, 1, 3, 1} |> stats.statistics(_).median == 1.5");
-    try testing.topTrue("{3, 1, 2, 1, 3, 1} |> stats.statistics(_).mode == 1");
-    try testing.topTrue("{\"hello\", \"world\", \"how say\", \"hello\",} |> stats.mode() == \"hello\"");
-    try testing.topTrue("{1, 1, 2, 2} |> stats.statistics(_).mode == 1");
-    try testing.topTrue("{1.0, 2.0, 1.0, 4.0, 1.0, 4.0, 1.0, 2.0} |> stats.statistics(_).mean == 2.0");
-    try testing.topTrue("{1.5, 2.5, 2.5, 2.75, 3.25, 4.75} |> stats.statistics(_).stdev == 0.986893273527251");
-    try testing.topTrue("{1.5, 2.5, 2.5, 2.75, 3.25, 4.75} |> stats.statistics(_).sample_stdev == 1.0810874155219827");
-    try testing.topTrue("{1.0, 2.0, 1.0, 4.0, 1.0, 4.0, 1.0, 2.0} |> stats.statistics(_).variance |> math.close?(1.5, 6)");
-    try testing.topTrue("{1.0, 2.0, 1.0, 4.0, 1.0, 4.0, 1.0, 2.0} |> stats.statistics(_).sample_variance |> math.close?(1.714285714285715, 15)");
-    // Skewness result in revo current impl: 0.8164965809277258
-    try testing.topTrue("{1.0, 2.0, 1.0, 4.0, 1.0, 4.0, 1.0, 2.0} |> stats.statistics(_).skewness |> math.close?(0.8164965809277261, 14)");
-    try testing.topTrue("{1.0, 2.0, 1.0, 4.0, 1.0, 4.0, 1.0, 2.0} |> stats.statistics(_).sample_skewness |> math.close?(1.018350154434631, 15)");
-    try testing.topTrue("{1.0, 2.0, 1.0, 4.0, 1.0, 4.0, 1.0, 2.0} |> stats.statistics(_).kurtosis |> math.close?(-1.0, 1)");
-    // Sample kurtosis result in revo current impl: -0.6999999999999984
-    try testing.topTrue("{1.0, 2.0, 1.0, 4.0, 1.0, 4.0, 1.0, 2.0} |> stats.statistics(_).sample_kurtosis |> math.close?(-0.7000000000000008, 14)");
-    try testing.topTrue("stats.regression({1, 2, 3, 4, 5}, {2, 3, 5, 4, 6}).slope |> math.close?(0.9, 1)");
-    try testing.topTrue("stats.regression({1, 2, 3, 4, 5}, {2, 3, 5, 4, 6}).intercept |> math.close?(1.3, 1)");
-    try testing.topTrue("stats.regression({1, 2, 3, 4, 5}, {2, 3, 5, 4, 6}).correlation |> math.close?(0.9, 1)");
-    try testing.topTrue("stats.regression({1, 2, 3, 4, 5}, {2, 3, 5, 4, 6}).covariance |> math.close?(1.8, 1)");
-    try testing.topTrue("stats.regression({1, 2, 3, 4, 5}, {2, 3, 5, 4, 6}).sample_covariance |> math.close?(2.25, 1)");
-}
-
-// harmonic_mean(data, weights=None)
-// Harmonic mean of data.
-
-// median_low(data)
-// Low median of data.
-
-// median_high(data)
-// High median of data.
-
-// median_grouped(data, interval=1.0)
-// Median (50th percentile) of grouped data.
-
-// quantiles(data, n=4, method='exclusive')
-// Divide data into intervals with equal probability.

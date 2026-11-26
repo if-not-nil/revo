@@ -34,7 +34,6 @@ pub const CoreAtoms = enum(usize) {
     items,
     len,
     type,
-    to_iter,
     chan,
     eof,
     next,

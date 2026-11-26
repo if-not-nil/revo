@@ -1,13 +1,13 @@
-const revo = @import("../root.zig");
-const root = @import("root.zig");
+const revo = @import("revo");
+const extension = revo.extension;
 const std = @import("std");
 const lib = revo.argparse;
 
 const Value = revo.Value;
 const VM = revo.VM;
-const mem = revo.vm.memory;
-const HostResult = root.host.HostResult;
-const Args = root.host.ArgTypes;
+const mem = revo.memory;
+const HostResult = extension.HostResult;
+const Args = extension.ArgTypes;
 
 pub const Impl = struct {
     pub fn parse(vm: *VM, builder_fn: Args.function, argv_tbl: Args.table) !HostResult {
@@ -24,7 +24,7 @@ pub const Impl = struct {
         try vm.putField(builder_id, "_cmds_ptr", Value.new.@"opaque"(cmd_defs));
 
         const install = struct {
-            fn go(vm_: *VM, tbl_id: mem.TableID, comptime name: []const u8, func: root.host.HostFn) !void {
+            fn go(vm_: *VM, tbl_id: mem.TableID, comptime name: []const u8, func: extension.HostFn) !void {
                 const fn_id = try vm_.installHost(name, .{
                     .arity = 1,
                     .variadic = true,
@@ -147,8 +147,6 @@ pub const Impl = struct {
     }
 };
 
-pub const impls = root.host.impls(Impl).val;
-
 // -- [builder methods] -------------------------------------------------------
 
 fn isTrue(d: Value) bool {
@@ -182,7 +180,7 @@ fn builderPositionalFn(args: []const Value, vm: *VM) !HostResult {
 const ArgKind = enum { boolean, string, positional };
 
 fn builderAddArgFn(args: []const Value, vm: *VM, kind: ArgKind) !HostResult {
-    const name_atom = args[1].asAtom() orelse return .errType(1, "atom", root.typeof(args[1], vm));
+    const name_atom = args[1].asAtom() orelse return .errType(1, "atom", revo.base.typeof(args[1], vm));
 
     var short: ?u8 = null;
     var description: []const u8 = "";
@@ -198,7 +196,7 @@ fn builderAddArgFn(args: []const Value, vm: *VM, kind: ArgKind) !HostResult {
         passthrough = fieldBool(args[2], vm, "passthrough");
     }
 
-    if (args[0].asTable() == null) return .errType(0, "table", root.typeof(args[0], vm));
+    if (args[0].asTable() == null) return .errType(0, "table", revo.base.typeof(args[0], vm));
     const args_list_ptr = vm.getField(args[0], "_args_ptr") orelse return error.InvalidState;
 
     const list: *std.ArrayList(lib.Arg) = @ptrCast(@alignCast(args_list_ptr.asOpaque().?));
@@ -219,7 +217,7 @@ fn builderAddArgFn(args: []const Value, vm: *VM, kind: ArgKind) !HostResult {
 }
 
 fn builderCommandFn(args: []const Value, vm: *VM) !HostResult {
-    const name_atom = args[1].asAtom() orelse return .errType(1, "atom", root.typeof(args[1], vm));
+    const name_atom = args[1].asAtom() orelse return .errType(1, "atom", revo.base.typeof(args[1], vm));
 
     var description: []const u8 = "";
     var prefix = false;
@@ -229,7 +227,7 @@ fn builderCommandFn(args: []const Value, vm: *VM) !HostResult {
         prefix = fieldBool(args[2], vm, "prefix");
     }
 
-    if (args[0].asTable() == null) return .errType(0, "table", root.typeof(args[0], vm));
+    if (args[0].asTable() == null) return .errType(0, "table", revo.base.typeof(args[0], vm));
     const cmds_list_ptr = vm.getField(args[0], "_cmds_ptr") orelse return error.InvalidState;
 
     const list: *std.ArrayList(lib.Command) = @ptrCast(@alignCast(cmds_list_ptr.asOpaque().?));
