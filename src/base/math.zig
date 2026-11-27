@@ -79,6 +79,14 @@ pub const Impl = struct {
         _ = vm;
         return .data(Value.new.num(std.math.pi));
     }
+    pub fn e(vm: *VM) !HostResult {
+        _ = vm;
+        return .data(Value.new.num(std.math.e));
+    }
+    pub fn inf(vm: *VM) !HostResult {
+        _ = vm;
+        return .data(Value.new.num(std.math.inf(f64)));
+    }
 };
 
 pub const impls: []const specs.Impl = root.host.impls(Impl).val ++ &[_]specs.Impl{
@@ -106,6 +114,9 @@ fn maxFn(args: []const Value, _: *VM) !HostResult {
 
 test "math library" {
     try testing.topNumber("math.pi()", std.math.pi);
+    try testing.topNumber("math.e()", std.math.e);
+    try testing.topTrue("math.inf():inf?()");
+    try testing.topFalse("math.inf():finite?()");
     try testing.topNumber("math.sqrt(4)", 2);
     try testing.topNumber("math.min(1, 2, 3)", 1);
     try testing.topNumber("math.max(1, 2, 3)", 3);

@@ -55,6 +55,15 @@ pub const Impl = struct {
     pub fn hash(vm: *VM, val: host.ArgTypes.any) !host.HostResult {
         return .data(Value.new.num(val.hash(vm)));
     }
+
+    pub fn compare(vm: *VM, a: host.ArgTypes.any, b: host.ArgTypes.any) !host.HostResult {
+        const name = switch (vm.compare(a, b)) {
+            .lt => "less",
+            .eq => "equal",
+            .gt => "greater",
+        };
+        return .data(Value.new.atom(try vm.internAtom(name)));
+    }
 };
 
 pub const root_impls: []const specs.Impl = host.impls(Impl).val ++ &[_]specs.Impl{
@@ -816,6 +825,16 @@ test "type predicates" {
     try testing.topTrue("function?(fn() 42)");
     try testing.topTrue("handle?(chan())");
     try testing.topFalse("handle?({})");
+}
+
+test "compare" {
+    try testing.topAtom("compare(1, 2)", "less");
+    try testing.topAtom("compare(2, 2)", "equal");
+    try testing.topAtom("compare(3, 2)", "greater");
+    try testing.topAtom("compare('a', 'b')", "less");
+    try testing.topAtom("compare('b', 'a')", "greater");
+    try testing.topAtom("compare(:a, :a)", "equal");
+    try testing.topAtom("compare({}, {})", "equal");
 }
 
 test "revo.info() links its nested flags table without a stale pointer" {

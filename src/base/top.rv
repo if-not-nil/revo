@@ -35,6 +35,9 @@ pub declare print = fn(args: any...) -> :ok
 #* hashes any value *#
 pub declare hash = fn(val: any) -> number
 
+#* :less, :equal or :greater *#
+pub declare compare = fn(a: any, b: any) -> atom
+
 #* reads one line from stdin, or until a custom delimiter (?opts: { delimiter: string|:nil|:eof }) *#
 pub declare input = fn(?opts: os.InputOpts...) -> !string
 
