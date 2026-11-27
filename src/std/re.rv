@@ -4,14 +4,14 @@ reuse, and every fn also takes the pattern as a string for a one-shot
 !#
 
 #* a compiled pattern *#
-pub type Regex = table
+pub type Regex = resource
 
 const native: {
-  compile: fn(pattern: string) -> Regex | :nil,
+  compile: fn(re: table, pattern: string) -> Regex | :nil,
   is_match: fn(regex: Regex | string, haystack: string) -> bool,
   find: fn(regex: Regex | string, haystack: string) -> string | :nil,
   find_all: fn(regex: Regex | string, haystack: string) -> function,
-  free: fn(regex: Regex) -> :nil,
+  gc: fn(regex: Regex) -> :ok,
 } = __internal_native("re")
 
 #*
@@ -24,7 +24,7 @@ rεvo > re.find(digits, "abc 123")
 "123"
 ```
 *#
-pub fn __call(self, pattern: string) -> Regex | :nil native.compile(pattern)
+pub fn __call(self, pattern: string) -> Regex | :nil native.compile(self, pattern)
 
 #* checks if the pattern matches anywhere in the haystack *#
 pub const match? = native.is_match
@@ -35,5 +35,5 @@ pub const find = native.find
 #* an iter over every match, as `{start, end, match}` *#
 pub const find_all = native.find_all
 
-#* frees a compiled pattern now, instead of when the gc gets to it *#
-pub const free = native.free
+#* frees a compiled pattern when it's collected *#
+pub const __gc = native.gc

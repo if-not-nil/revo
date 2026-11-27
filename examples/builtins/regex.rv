@@ -1,17 +1,19 @@
-# compile a pattern (get a table back)
-let pat = re.compile("l+")
+const re = import("std:re")
+
+# compile a pattern & gt a handle back
+let pat = re("l+")
 print("pat: #{pat:p}")
 
 # is_match
-print("is_match(table):", re.is_match(pat, "hello world"))
-print("is_match(str):", re.is_match("l+", "hello world"))
+print("match?(handle):", pat:match?("hello world"))
+print("match?(str):", re.match?("l+", "hello world"))
 
 # find
-print("find(table):", re.find(pat, "hello world"))
+print("find(handle):", pat:find("hello world"))
 print("find(str):", re.find("l+", "hello world"))
 
 # find_all
-for m in re.find_all(pat, "hello world") do
+for m in pat:find_all("hello world") do
   print("match: #{m.match:p} at #{m.start:p} - #{m.end:p}")
 end
 for m in re.find_all("[aeiou]", "hello world") do
@@ -19,8 +21,5 @@ for m in re.find_all("[aeiou]", "hello world") do
 end
 
 # no match returns nil
-print("no match:", re.find(pat, "xyz"))
+print("no match:", pat:find("xyz"))
 print("no match(str):", re.find("x+", "hello"))
-
-# use free to manually release the handle
-re.free(pat)

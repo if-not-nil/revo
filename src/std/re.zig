@@ -1,16 +1,17 @@
 const mvzr = @import("vendor/mvzr.zig");
 
 const revo = @import("revo");
-
+const std = @import("std");
 const extension = revo.extension;
 const Value = extension.Value;
 const VM = extension.VM;
 const HostResult = extension.HostResult;
 
 const Args = extension.ArgTypes;
+const testing = revo.lang.test_helpers;
 
 pub const Impl = struct {
-    pub fn compile(vm: *VM, pattern: Args.string) !HostResult {
+    pub fn compile(vm: *VM, re: Args.table, pattern: Args.string) !HostResult {
         const pattern_str = try vm.runtime.alloc.dupe(u8, vm.stringValue(@backingInt(pattern)));
         defer vm.runtime.alloc.free(pattern_str);
 
@@ -21,21 +22,11 @@ pub const Impl = struct {
             return .data(Value.new.nil());
         };
 
-        const tid = try vm.tables.create();
-        try vm.putField(tid, "_ptr", Value.new.@"opaque"(@ptrCast(regex)));
-        try vm.putField(tid, "_pattern", Value.new.str(@backingInt(pattern)));
+        const rid = try vm.resources.create(@ptrCast(regex));
+        const cell = try vm.resources.get(rid);
+        cell.metatable = @backingInt(re);
 
-        const gc_fn_id = try vm.installHost("__regex_gc", .{
-            .arity = 1,
-            .param_types = &.{.table},
-            .func = extension.abiSafe(gcFn),
-            .variadic = false,
-            .ret_type = .any,
-        });
-
-        try vm.registerFinalizer(tid, Value.new.function(gc_fn_id));
-
-        return .data(Value.new.table(tid));
+        return .data(Value.new.resource(rid));
     }
 
     pub fn is_match(vm: *VM, val: Args.any, haystack: Args.string) !HostResult {
@@ -75,6 +66,9 @@ pub const Impl = struct {
                 .ret_type = .any,
             });
             try vm.registerFinalizer(it_id, Value.new.function(gc_fn_id));
+        } else {
+            // keep the handle alive for as long as the iterator points at it
+            try vm.putField(it_id, "_handle", val);
         }
 
         const next_fn_id = try vm.installHost("__regex_next", .{
@@ -89,27 +83,14 @@ pub const Impl = struct {
         return .data(Value.new.table(it_id));
     }
 
-    pub fn free(vm: *VM, tbl: Args.table) !HostResult {
-        const val = Value.new.table(@backingInt(tbl));
-        const ptr_val = vm.getField(val, "_ptr") orelse
-            return .data(Value.new.nil());
-        const regex_ptr = ptr_val.asOpaque().?;
-        const regex: *mvzr.Regex = @ptrCast(@alignCast(regex_ptr));
-
-        _ = vm.removeField(val, "_ptr");
+    pub fn gc(vm: *VM, self: Args.resource) !HostResult {
+        const cell = vm.resources.get(@backingInt(self)) catch return .data(Value.new.core(.ok));
+        const regex: *mvzr.Regex = @ptrCast(@alignCast(cell.ptr orelse return .data(Value.new.core(.ok))));
         vm.runtime.alloc.destroy(regex);
-        vm.unregisterFinalizer(@backingInt(tbl));
-
-        return .data(Value.new.nil());
+        cell.ptr = null;
+        return .data(Value.new.core(.ok));
     }
 };
-
-fn getRegexFromTable(val: Value, vm: *VM) !*mvzr.Regex {
-    const ptr_val = vm.getField(val, "_ptr") orelse
-        return error.InvalidRegex;
-    const regex_ptr = ptr_val.asOpaque().?;
-    return @ptrCast(@alignCast(regex_ptr));
-}
 
 fn compileFromString(str_val: Value, vm: *VM) !*mvzr.Regex {
     const pattern = try vm.runtime.alloc.dupe(u8, vm.stringValue(str_val.asString().?));
@@ -126,8 +107,11 @@ const ResolvedRegex = struct {
 };
 
 fn resolveRegex(val: Value, vm: *VM) !ResolvedRegex {
-    if (val.isTable())
-        return .{ .regex = try getRegexFromTable(val, vm), .owned = false };
+    if (val.isResource()) {
+        const cell = vm.resources.get(val.asResource().?) catch return error.InvalidRegex;
+        const ptr = cell.ptr orelse return error.InvalidRegex;
+        return .{ .regex = @ptrCast(@alignCast(ptr)), .owned = false };
+    }
 
     if (val.isString())
         return .{ .regex = try compileFromString(val, vm), .owned = true };
@@ -136,19 +120,6 @@ fn resolveRegex(val: Value, vm: *VM) !ResolvedRegex {
 }
 
 fn itGcFn(args: []const Value, vm: *VM) !HostResult {
-    const ptr_val = vm.getField(args[0], "_ptr") orelse
-        return .data(Value.new.nil());
-
-    const regex_ptr = ptr_val.asOpaque().?;
-    const regex: *mvzr.Regex = @ptrCast(@alignCast(regex_ptr));
-
-    _ = vm.removeField(args[0], "_ptr");
-    vm.runtime.alloc.destroy(regex);
-
-    return .data(Value.new.nil());
-}
-
-fn gcFn(args: []const Value, vm: *VM) !HostResult {
     const ptr_val = vm.getField(args[0], "_ptr") orelse
         return .data(Value.new.nil());
 
