@@ -1,4 +1,4 @@
-#* dynamic c calls, posix only *#
+#* dynamic c calls *#
 pub declare ffi = {
   #* open a shared library, returns a handle *#
   load: fn(path: string) -> any,
@@ -6,6 +6,8 @@ pub declare ffi = {
   func: fn(lib: any, name: string, ret: atom, args: table) -> any,
   #* declare a variadic c function: fixed prefix types + total count *#
   varfunc: fn(lib: any, name: string, ret: atom, fixed: table, total: number) -> any,
+  #* every symbol name in the library *#
+  symbols: fn(lib: any) -> table,
   #* errno from the last ffi call on this vm *#
   errno: fn() -> number,
 }

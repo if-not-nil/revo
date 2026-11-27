@@ -42,9 +42,11 @@ const Opts = struct {
     backlog: u31 = 128,
 };
 
-const msg_flags: u32 = posix.MSG.DONTWAIT | posix.MSG.NOSIGNAL;
+const msg_flags: u32 = if (builtin.os.tag == .windows) 0 else posix.MSG.DONTWAIT | posix.MSG.NOSIGNAL;
 
-pub const impls: []const specs.Impl = if (!revo.default_caps.io) &.{} else &.{
+pub const net_on = revo.default_caps.io and revo.default_caps.sockets;
+
+pub const impls: []const specs.Impl = if (!net_on) &.{} else &.{
     .{ .name = "connect", .f = host.defineVariadic(&.{ .string, .number }, connect) },
     .{ .name = "listen", .f = host.defineVariadic(&.{ .string, .number }, listen) },
     .{ .name = "server", .f = host.defineVariadic(&.{ .string, .number, .function }, server) },
@@ -80,7 +82,7 @@ fn connect(args: []const Value, vm: *VM) !HostResult {
     switch (posix.errno(rc)) {
         .SUCCESS => return HostResult.Ok(vm, try vm.ptrHandle(.net, sock)),
         .INPROGRESS, .AGAIN => {
-            try vm.sched.parkCurrentForIo(@intCast(fd), .write, @intFromPtr(sock), onConnectReady, deinitConnect, deadline(vm, opts));
+            try vm.sched.parkCurrentForIo(fdId(fd), .write, @intFromPtr(sock), onConnectReady, deinitConnect, deadline(vm, opts));
             return .parked();
         },
         else => |err| {
@@ -149,7 +151,7 @@ fn serve(args: []const Value, vm: *VM) !HostResult {
         .again => {},
         .err => |e| return HostResult.Err(vm, @tagName(e)),
     }
-    try vm.sched.parkCurrentForIo(@intCast(sock.fd), .read, args[1].asFunction().?, onServeReady, null, 0);
+    try vm.sched.parkCurrentForIo(fdId(sock.fd), .read, args[1].asFunction().?, onServeReady, null, 0);
     return .parked();
 }
 
@@ -160,9 +162,9 @@ fn accept(args: []const Value, vm: *VM) !HostResult {
 
     const rc = std.c.accept(sock.fd, null, null);
     switch (posix.errno(rc)) {
-        .SUCCESS => return HostResult.Ok(vm, try adopt(vm, @intCast(rc))),
+        .SUCCESS => return HostResult.Ok(vm, try adopt(vm, rc)),
         .AGAIN => {
-            try vm.sched.parkCurrentForIo(@intCast(sock.fd), .read, 0, onAcceptReady, null, deadline(vm, opts));
+            try vm.sched.parkCurrentForIo(fdId(sock.fd), .read, 0, onAcceptReady, null, deadline(vm, opts));
             return .parked();
         },
         else => |err| return HostResult.Err(vm, @tagName(err)),
@@ -209,7 +211,7 @@ fn startRead(vm: *VM, args: []const Value, want: Want, opts_at: usize) !HostResu
     }
     const token = try vm.runtime.alloc.create(ReadToken);
     token.* = .{ .sock = sock, .want = want };
-    try vm.sched.parkCurrentForIo(@intCast(sock.fd), .read, @intFromPtr(token), onReadReady, deinitRead, deadline(vm, opts));
+    try vm.sched.parkCurrentForIo(fdId(sock.fd), .read, @intFromPtr(token), onReadReady, deinitRead, deadline(vm, opts));
     return .parked();
 }
 
@@ -283,7 +285,7 @@ fn recvFrom(args: []const Value, vm: *VM) !HostResult {
     }
     const token = try vm.runtime.alloc.create(RecvFromToken);
     token.* = .{ .sock = sock, .max = max };
-    try vm.sched.parkCurrentForIo(@intCast(sock.fd), .read, @intFromPtr(token), onRecvFromReady, deinitRecvFrom, deadline(vm, opts));
+    try vm.sched.parkCurrentForIo(fdId(sock.fd), .read, @intFromPtr(token), onRecvFromReady, deinitRecvFrom, deadline(vm, opts));
     return .parked();
 }
 
@@ -353,7 +355,7 @@ fn startSend(vm: *VM, sock: *Sock, data: Value, to: ?posix.sockaddr.in, args: []
     }
     const t = try vm.runtime.alloc.create(SendToken);
     t.* = token;
-    try vm.sched.parkCurrentForIo(@intCast(sock.fd), .write, @intFromPtr(t), onSendReady, deinitSend, deadline(vm, opts));
+    try vm.sched.parkCurrentForIo(fdId(sock.fd), .write, @intFromPtr(t), onSendReady, deinitSend, deadline(vm, opts));
     return .parked();
 }
 
@@ -482,7 +484,7 @@ fn deinitConnect(alloc: std.mem.Allocator, token: usize) void {
 fn onAcceptReady(vm: *VM, waiter: *Scheduler.WaitEntry, _: i16) !Scheduler.IoDispatchResult {
     const rc = std.c.accept(@intCast(waiter.wait_id), null, null);
     switch (posix.errno(rc)) {
-        .SUCCESS => return try completeWaiter(vm, waiter, .ok, try adopt(vm, @intCast(rc))),
+        .SUCCESS => return try completeWaiter(vm, waiter, .ok, try adopt(vm, rc)),
         .AGAIN => return .{},
         else => |err| return try completeWaiter(vm, waiter, .err, try vm.atomValue(@tagName(err))),
     }
@@ -502,7 +504,7 @@ fn acceptAll(vm: *VM, fd: posix.fd_t, handler: VM.memory.FunctionID) !AcceptAll 
     while (true) {
         const rc = std.c.accept(fd, null, null);
         switch (posix.errno(rc)) {
-            .SUCCESS => _ = try vm.spawnCall(handler, &.{try adopt(vm, @intCast(rc))}),
+            .SUCCESS => _ = try vm.spawnCall(handler, &.{try adopt(vm, rc)}),
             .AGAIN => return .again,
             else => |err| return .{ .err = err },
         }

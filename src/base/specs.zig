@@ -16,7 +16,7 @@ const HostFunc = root.host.HostFunc;
 pub const ffi_on = @import("build_options").ffi;
 pub const http_on = revo.default_caps.io;
 pub const fs_on = revo.default_caps.io;
-pub const net_on = revo.default_caps.io;
+pub const net_on = revo.default_caps.io and revo.default_caps.sockets;
 
 /// the zig side of one spec: registry key + implementation
 pub const Impl = struct {

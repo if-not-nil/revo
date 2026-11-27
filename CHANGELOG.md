@@ -100,7 +100,7 @@ most breaking change yet
     - `pub const {a, b} = ...` exports both
 
 - ffi!
-  dynamically call any & all c functions right from revo
+  - `ffi.symbols(lib)` to list a library's symbols
   ```ruby
   # empty path opens the process itself, libc is there everywhere
   let libc = ffi.load("")
@@ -119,7 +119,8 @@ most breaking change yet
   let n = printf("hello %s\n", "world")
   print(n) # 12
   ```
-  declarations will later be done with a c parser
+  declarations will later be done with a c parser\
+  `ffi.symbols(lib)` to list a library's symbols
 
 - just match
   sugar for `match :true`

@@ -20,6 +20,7 @@ const Value = mem.Value;
 const VM = revo.VM;
 const testing = revo.lang.test_helpers;
 
+pub const dynlib = @import("dynlib.zig");
 pub const ffi = @import("ffi.zig");
 pub const host = @import("host.zig");
 pub const specs = @import("specs.zig");
@@ -101,8 +102,14 @@ pub const os_module_impls: []const specs.Impl = &.{
     .{ .name = "args", .f = host.define(&[_]host.ParamType{}, os_args) },
     .{ .name = "cwd", .f = gated(revo.default_caps.io, &[_]host.ParamType{}, cwd) },
     .{ .name = "exit", .f = gated(revo.default_caps.io, &[_]host.ParamType{.number}, exit) },
-    .{ .name = "env", .f = gatedVariadic(revo.default_caps.io, &[_]host.ParamType{}, env) },
-    .{ .name = "setenv", .f = gated(revo.default_caps.setenv, &[_]host.ParamType{ .string, .string }, setenv_) },
+    .{ .name = "env", .f = if (revo.default_caps.setenv)
+        host.defineVariadic(&[_]host.ParamType{}, env)
+    else
+        host.defineStubVariadic(&[_]host.ParamType{}) },
+    .{ .name = "setenv", .f = if (revo.default_caps.setenv)
+        host.define(&[_]host.ParamType{ .string, .string }, setenv_)
+    else
+        host.defineStub(&[_]host.ParamType{ .string, .string }) },
     .{ .name = "now", .f = host.define(&[_]host.ParamType{}, now) },
     .{ .name = "clock", .f = host.define(&[_]host.ParamType{}, clock) },
 };
@@ -206,12 +213,14 @@ pub fn fmt(args: []const Value, vm: *VM) !host.HostResult {
 }
 
 test "os.env reads and lists" {
-    try testing.topString(
-        \\ os.setenv("REVO_TEST_ENV", "hi")
-        \\ os.env("REVO_TEST_ENV")
-    , "hi");
-    try testing.topAtom("os.env(\"REVO_TEST_ENV_UNSET\")", "nil");
-    try testing.topString("os.env().REVO_TEST_ENV", "hi");
+    if (comptime revo.default_caps.setenv) {
+        try testing.topString(
+            \\ os.setenv("REVO_TEST_ENV", "hi")
+            \\ os.env("REVO_TEST_ENV")
+        , "hi");
+        try testing.topAtom("os.env(\"REVO_TEST_ENV_UNSET\")", "nil");
+        try testing.topString("os.env().REVO_TEST_ENV", "hi");
+    }
 }
 
 test "os.args is a fresh table" {

@@ -9,10 +9,10 @@
 // ; strings copy, never borrow
 //
 
-const builtin = @import("builtin");
 const std = @import("std");
 
 const c = @import("c_ffi");
+const dynlib = @import("dynlib.zig");
 const revo = @import("../root.zig");
 const Value = revo.Value;
 const VM = revo.VM;
@@ -20,10 +20,6 @@ const root = @import("root.zig");
 const HostResult = root.host.HostResult;
 const Args = root.host.ArgTypes;
 const fdesc = @import("ffi.zig");
-
-extern "c" fn __errno_location() *c_int;
-extern "c" fn __error() *c_int;
-extern "c" fn __errno() *c_int;
 
 const max_args = 16;
 const type_names = "i32|u32|i64|u64|f32|f64|bool|ptr|void|string";
@@ -33,6 +29,8 @@ const Kind = enum(u8) { lib, func, ptr };
 const Box = struct {
     kind: Kind,
     lib_index: usize = 0,
+    /// where a lib was opened from, for `symbols`
+    path: ?[]const u8 = null,
     sym: ?*anyopaque = null,
     ptr: ?*anyopaque = null,
 
@@ -207,11 +205,7 @@ fn ffiCallFn(args: []const Value, vm: *VM) !HostResult {
     // gc stays suppressed under host_call_depth; borrowed slots get died here
     var retbuf: u64 = 0;
     c.ffi_call(use_cif, @ptrCast(@alignCast(box.sym.?)), &retbuf, &ptrs);
-    vm.ffi_errno = switch (builtin.target.os.tag) {
-        .macos, .ios, .tvos, .watchos, .visionos, .freebsd => __error().*,
-        .openbsd, .netbsd => __errno().*,
-        else => __errno_location().*,
-    };
+    vm.ffi_errno = std.c._errno().*;
 
     return switch (box.ret) {
         .void => .data(Value.new.nil()),
@@ -270,6 +264,7 @@ fn ffiFreeFn(args: []const Value, vm: *VM) !HostResult {
     const cell = vm.resources.get(id) catch return .data(Value.new.nil());
     if (cell.ptr) |p| {
         const box: *Box = @ptrCast(@alignCast(p));
+        if (box.path) |path| vm.runtime.alloc.free(path);
         vm.runtime.alloc.destroy(box);
         cell.ptr = null;
     }
@@ -303,33 +298,22 @@ fn installMt(vm: *VM, id: revo.memory.ResourceID, call: bool) !Value {
     return Value.new.table(mt);
 }
 
-/// DlDynLib backend check, mocks std's InnerType selection
-const self_dlopen_ok = switch (builtin.os.tag) {
-    .linux => builtin.link_libc and !(builtin.abi == .musl and builtin.link_mode == .static),
-    .driverkit,
-    .ios,
-    .maccatalyst,
-    .macos,
-    .tvos,
-    .visionos,
-    .watchos,
-    .freebsd,
-    .netbsd,
-    .openbsd,
-    .dragonfly,
-    .illumos,
-    => true,
-    else => false,
-};
-
-fn finishLoad(vm: *VM, lib: std.DynLib) !HostResult {
+fn finishLoad(vm: *VM, lib: dynlib.Lib, path: []const u8) !HostResult {
     var owned = lib;
     errdefer owned.close();
 
     const box = try vm.runtime.alloc.create(Box);
     var live = false;
     errdefer if (!live) vm.runtime.alloc.destroy(box);
-    box.* = .{ .kind = .lib, .lib_index = vm.loaded_extensions.items.len };
+
+    const owned_path = try vm.runtime.alloc.dupe(u8, path);
+    errdefer vm.runtime.alloc.free(owned_path);
+
+    box.* = .{
+        .kind = .lib,
+        .lib_index = vm.loaded_extensions.items.len,
+        .path = owned_path,
+    };
     const id = try vm.resources.create(box);
     live = true;
     try vm.loaded_extensions.append(vm.runtime.alloc, owned);
@@ -338,24 +322,25 @@ fn finishLoad(vm: *VM, lib: std.DynLib) !HostResult {
     return .data(Value.new.resource(id));
 }
 
+fn failedOpen(err: anyerror) HostResult {
+    const msg = dynlib.lastError();
+    return .errImportFailed(if (msg.len > 0) msg else @errorName(err));
+}
+
 pub const Impl = struct {
     pub fn load(vm: *VM, path: Args.string) !HostResult {
         const bytes = vm.stringValue(@backingInt(path));
 
         // empty path opens the process itself
-        //   (libc is here on every posix target, no paths to guess)
         if (bytes.len == 0) {
-            if (!self_dlopen_ok) return .errImportFailed("self unsupported here");
-            const handle = std.c.dlopen(null, .{ .NOW = true }) orelse
-                return .errImportFailed("dlopen self");
-            return finishLoad(vm, .{ .inner = .{ .handle = handle } });
+            const lib = dynlib.Lib.openSelf() catch |err| return failedOpen(err);
+            return finishLoad(vm, lib, "");
         }
 
         const zpath = try vm.runtime.alloc.dupeSentinel(u8, bytes, 0);
         defer vm.runtime.alloc.free(zpath);
-        var lib = std.DynLib.open(zpath) catch |err| return .errImportFailed(@errorName(err));
-        errdefer lib.close();
-        return finishLoad(vm, lib);
+        const lib = dynlib.Lib.openZ(zpath) catch |err| return failedOpen(err);
+        return finishLoad(vm, lib, bytes);
     }
 
     pub fn func(
@@ -379,6 +364,36 @@ pub const Impl = struct {
         const n = fdesc.valueToInt(usize, Value.new.num(total)) orelse
             return .errType(4, "arg count", root.typeof(Value.new.num(total), vm));
         return declare(vm, lib, name, ret, fixed, n);
+    }
+
+    /// every symbol in a library's file
+    pub fn symbols(vm: *VM, lib_v: Args.any) !HostResult {
+        const box = boxOf(vm, lib_v, .lib) orelse
+            return .errType(0, "ffi lib handle", root.typeof(lib_v, vm));
+
+        // the loaders resolved path is better than what the caller typed since search paths are a thing
+        const lib = &vm.loaded_extensions.items[box.lib_index];
+        var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const path = lib.path(&path_buf) orelse box.path orelse
+            return .errImportFailed("no path for this library");
+        if (path.len == 0) return .errImportFailed("no path for this library");
+
+        const zpath = try vm.runtime.alloc.dupeSentinel(u8, path, 0);
+        defer vm.runtime.alloc.free(zpath);
+
+        var syms = dynlib.Syms.openZ(zpath) catch |err|
+            return .errImportFailed(@errorName(err));
+        defer syms.close();
+
+        const t_id = try vm.tables.create();
+        const table = try vm.tables.get(t_id);
+
+        for (0..syms.count()) |i| {
+            const name = syms.name(i) orelse continue;
+            const sid = try vm.strings.own(std.mem.span(name));
+            try table.array.append(vm.runtime.alloc, Value.new.str(sid));
+        }
+        return .data(Value.new.table(t_id));
     }
 
     pub fn errno(vm: *VM) !HostResult {
@@ -448,5 +463,6 @@ pub const impls: []const root.specs.Impl = &.{
     .{ .name = "load", .f = root.host.def(Impl.load) },
     .{ .name = "func", .f = root.host.def(Impl.func) },
     .{ .name = "varfunc", .f = root.host.def(Impl.varfunc) },
+    .{ .name = "symbols", .f = root.host.def(Impl.symbols) },
     .{ .name = "errno", .f = root.host.def(Impl.errno) },
 };

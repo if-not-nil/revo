@@ -5,6 +5,7 @@ const std = @import("std");
 
 const revo = @import("revo");
 const vm = @import("vm");
+const dynlib = revo.base.dynlib;
 const VM = vm.VM;
 const memory = vm.memory;
 const Value = memory.Value;
@@ -415,7 +416,10 @@ pub export fn revo_table_remove_finalizer(vm_ptr: *anyopaque, table: Value) call
 pub fn loadC(vm_ptr: *VM, lib_path: []const u8) ![]functions.CFunction {
     if (!vm_ptr.runtime.caps.dlopen) return error.OsNotSupported;
 
-    var lib = try std.DynLib.open(lib_path);
+    const zpath = try vm_ptr.runtime.alloc.dupeSentinel(u8, lib_path, 0);
+    defer vm_ptr.runtime.alloc.free(zpath);
+    var lib = try dynlib.Lib.openZ(zpath);
+    errdefer lib.close();
 
     const bindings_ptr: [*]const RevoBinding = lib.lookup([*]const RevoBinding, "revo_bindings") orelse {
         // callers report this themselves (import names both symbols)
@@ -446,7 +450,10 @@ pub fn loadC(vm_ptr: *VM, lib_path: []const u8) ![]functions.CFunction {
 pub fn loadHost(vm_ptr: *VM, lib_path: []const u8, symbol: [:0]const u8) ![]HostFunc {
     if (!vm_ptr.runtime.caps.dlopen) return error.OsNotSupported;
 
-    var lib = try std.DynLib.open(lib_path);
+    const zpath = try vm_ptr.runtime.alloc.dupeSentinel(u8, lib_path, 0);
+    defer vm_ptr.runtime.alloc.free(zpath);
+    var lib = try dynlib.Lib.openZ(zpath);
+    errdefer lib.close();
 
     const bindings_ptr: [*]const HostBinding =
         lib.lookup([*]const HostBinding, symbol) orelse {

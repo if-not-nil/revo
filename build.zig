@@ -23,7 +23,7 @@ const release_targets: []const ReleaseTarget = &.{
     .{ .triple = "x86_64-linux-musl" }, // good
     .{ .triple = "aarch64-linux-musl" }, // probably good
     .{ .triple = "x86_64-macos" }, // untested
-    .{ .triple = "x86_64-windows" }, // missing dll loading, isocline and async
+    .{ .triple = "x86_64-windows" }, // missing isocline and async
     // we want at least one freestanding target in the matrix
     //   at all times to confirm this can work on the rest of freestanding
     .{ .triple = "wasm32-freestanding" }, // good, see `wasm/`
@@ -44,7 +44,7 @@ const Features = packed struct {
     lsp: bool = false,
     /// ~  available everywhere except freestanding
     mimalloc: bool = false,
-    /// ~ dynamic c calls need dlopen; posix only
+    /// ~ dynamic c calls; needs a loader, exists on most OSes
     ffi: bool = false,
     // ~ async: requires posix threads, not available on windows/wasi/freestanding
 };
@@ -227,6 +227,13 @@ fn makeExe(
 
     exe_mod.addImport("isocline", isocline_mod);
 
+    if (o.target.result.os.tag != .freestanding and !o.target.result.cpu.arch.isWasm()) {
+        revo_mod.addCSourceFiles(.{
+            .root = b.path("src/vendor/dyncall/dynload"),
+            .files = &.{ "dynload.c", "dynload_syms.c" },
+        });
+    }
+
     // only linked into artifacts that reference it
     if (o.feats.mimalloc) {
         const mdep = o.mimalloc_dep orelse return error.MimallocDependencyMissing;
@@ -303,13 +310,13 @@ pub fn build(b: *Build) !void {
         // async is disabled on windows/wasi/freestanding (handled in src/root.zig)
         if (is_freestanding or is_wasm) "" else "lsp,isocline,mimalloc,ffi";
 
-    // windows can't do ffi (no dlopen); isocline/async degrade at use sites
+    // isocline/async degrade at use sites
     const test_filters = b.option([]const []const u8, "test-filter", "only run tests within the arr") orelse &.{};
 
     const features = getFeatures(features_str);
 
     const mimalloc_enabled = !is_freestanding and features.mimalloc;
-    const ffi_enabled = !is_freestanding and !is_wasm and target.result.os.tag != .windows and features.ffi;
+    const ffi_enabled = !is_freestanding and !is_wasm and features.ffi;
 
     const aux_optimize: std.lang.Optimize =
         // only the vm gains anything from building with .fast. maybe make this .small for releases?
@@ -606,8 +613,7 @@ pub fn build(b: *Build) !void {
 
             const release_ffi_enabled = features.ffi and
                 !release_is_fs and
-                !release_is_wasm and
-                release_target.result.os.tag != .windows;
+                !release_is_wasm;
 
             const rel_options_mod = buildOptionsMod(b, dev_version, perf, .{
                 .is_freestanding = release_is_fs,

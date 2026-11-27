@@ -13,9 +13,9 @@ pub const Caps = struct {
     threads: bool,
     /// libs are `revo.dload`-able
     dlopen: bool,
-    /// loaded libs get closed at teardown, and windows skips it
+    /// loaded libs get closed at teardown
     dlclose: bool,
-    /// libc `setenv` is an extern, windows has none here
+    /// libc `environ` and `setenv` are externs, windows has none here
     setenv: bool,
     /// posix socket calls: send, recv, accept
     sockets: bool,
@@ -33,7 +33,7 @@ pub const Caps = struct {
                 else => builtin.link_libc,
             },
             .dlopen = host_os,
-            .dlclose = host_os and os != .windows,
+            .dlclose = host_os,
             .setenv = host_os and os != .windows,
             .sockets = host_os and os != .windows,
         };
