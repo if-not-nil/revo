@@ -21,6 +21,10 @@ pub const Impl = struct {
         _ = vm;
         return .data(Value.new.num(@ceil(n)));
     }
+    pub fn trunc(vm: *VM, n: Args.number) !HostResult {
+        _ = vm;
+        return .data(Value.new.num(@trunc(n)));
+    }
     pub fn round(vm: *VM, n: Args.number) !HostResult {
         _ = vm;
         return .data(Value.new.num(@round(n)));
@@ -28,6 +32,10 @@ pub const Impl = struct {
     pub fn abs(vm: *VM, n: Args.number) !HostResult {
         _ = vm;
         return .data(Value.new.num(@abs(n)));
+    }
+    pub fn clamp(vm: *VM, n: Args.number, lo: Args.number, hi: Args.number) !HostResult {
+        _ = vm;
+        return .data(Value.new.num(@min(@max(n, lo), hi)));
     }
     pub fn __call(vm: *VM, self: Args.any, val: Args.any) !HostResult {
         _ = self;

@@ -12,8 +12,15 @@ pub declare number = {
   floor: fn(self: number) -> number,
   #* smallest integer >= self *#
   ceil: fn(self: number) -> number,
+  #*
+    drops the fractional part toward 0
+    `-1.5:trunc() == -1`, while `1.5:floor() == -2`
+  *#
+  trunc: fn(self: number) -> number,
   #* rounds to nearest integer *#
   round: fn(self: number) -> number,
   #* absolute value *#
   abs: fn(self: number) -> number,
+  #* self, held between lo and hi. lo past hi gives hi *#
+  clamp: fn(self: number, lo: number, hi: number) -> number,
 }
