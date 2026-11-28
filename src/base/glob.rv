@@ -1,0 +1,34 @@
+#* shell-style patterns *#
+
+pub declare glob = {
+  #*
+  finds paths whose name matches a pattern
+
+  `*` and `?` don't cross a separator, and don't match a leading dot
+  unless the pattern has one. `**` is one directory level, unless you pass
+  `{recursive = :true}`, and then it walks any number of them
+
+  ```revo
+  rεvo > glob.glob("src/*.md")
+  { "src/README.md" }
+  rεvo > glob("src/**/*.md", {recursive = :true})
+  { "src/capi/README.md", "src/lsp/README.md", "src/vm/README.md" }
+  ```
+  *#
+  glob: fn(pattern: string, ?opts: glob.Opts) -> !table<string>,
+  #* the module is callable, so `glob(p)` is `glob.glob(p)` *#
+  __call: fn(pattern: string, ?opts: glob.Opts) -> !table<string>,
+  #* whether a path matches a pattern, without touching the disk *#
+  match?: fn(path: string, pattern: string) -> !bool,
+  #* options for glob and __call *#
+  Opts: {
+    #* walk `**` through any number of directories *#
+    ?recursive: bool,
+    #* let `*` and `**` see names that start with a dot *#
+    ?include_hidden: bool,
+    #* where to search, the results stay relative to it *#
+    ?root: string,
+    #* stop `**` after this many directories below where it started *#
+    ?max_depth: number,
+  },
+}

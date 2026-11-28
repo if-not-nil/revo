@@ -21,75 +21,6 @@ pub const Impl = struct {
         return .{ .ok = Value.new.core(.ok) };
     }
 
-    // TODO(gusic): add support for patterns with ".." in them
-    // TODO(gusic): add support for recursive matching
-    // TODO(gusic): make use of depth limit
-    pub fn @"os.glob"(vm: *VM, pattern: Args.string, recursive: Args.Optional(.bool, false), depth_limit: Args.Optional(.number, 100)) !HostResult {
-        _ = recursive;
-        _ = depth_limit;
-
-        const extracted_pattern = vm.stringValue(@backingInt(pattern));
-
-        const pattern_ = try vm.runtime.alloc.alloc(u8, extracted_pattern.len);
-        defer vm.runtime.alloc.free(pattern_);
-
-        _ = std.mem.replace(u8, extracted_pattern, "\\", "/", pattern_);
-
-        var real_pattern = std.mem.splitScalar(u8, pattern_, '/');
-
-        var paths: std.ArrayList([]const u8) = try .initCapacity(vm.runtime.alloc, 10);
-        defer {
-            for (paths.items) |path| vm.runtime.alloc.free(path);
-
-            paths.deinit(vm.runtime.alloc);
-        }
-
-        try paths.append(vm.runtime.alloc, try vm.runtime.alloc.dupe(u8, "."));
-
-        while (real_pattern.next()) |pat| {
-            // gusic: I did this because paths needs to be mutated while it is being iterated on
-            var old_paths = paths;
-            defer {
-                for (old_paths.items) |path| vm.runtime.alloc.free(path);
-
-                old_paths.deinit(vm.runtime.alloc);
-            }
-
-            paths = try .initCapacity(vm.runtime.alloc, old_paths.capacity);
-
-            for (old_paths.items) |path| {
-                var cwd = Dir.cwd().openDir(vm.runtime.io, path, .{ .iterate = true }) catch |err| switch (err) {
-                    error.NotDir => continue,
-
-                    else => @panic(@errorName(err)),
-                };
-
-                defer cwd.close(vm.runtime.io);
-
-                var it = cwd.iterate();
-
-                while (try it.next(vm.runtime.io)) |entry| {
-                    if (entry.name[0] == '.') continue; // gusic: skip any hidden files
-
-                    if (glob.match(pat, entry.name)) {
-                        const joined_path = try Dir.path.join(vm.runtime.alloc, &.{ path, entry.name });
-                        try paths.append(vm.runtime.alloc, joined_path);
-                    }
-                }
-            }
-        }
-
-        const table_id = try vm.tables.create();
-        var table = try vm.tables.get(table_id);
-
-        for (paths.items) |path| {
-            const path_value = try vm.ownValueStringNoDedup(path);
-            try table.push(vm.runtime.alloc, path_value);
-        }
-
-        return .data(Value.new.table(table_id));
-    }
-
     pub fn @"os.exists?"(vm: *VM, path: Args.string) !HostResult {
         const expanded = expandPath(vm, vm.stringValue(@backingInt(path))) catch |err| return progErr(err);
         defer vm.runtime.alloc.free(expanded);
@@ -458,28 +389,6 @@ fn makeStatTable(vm: *VM, stat: File.Stat) !Value {
 
 fn sourceForPath(comptime template: []const u8, path: []const u8) ![]u8 {
     return alloc.print(template, .{path});
-}
-
-test "os.glob returning empty table on bogus path" {
-    try testing.topString(
-        \\ let path = os.glob "oughhhhhhhh"
-        \\ "#{path}"
-    , "{}");
-}
-
-test "os.glob wildcards" {
-    const source =
-        \\ let paths = os.glob "*.txt"
-        \\ "#{paths}"
-    ;
-
-    // gusic: i'm not sure this one will work on linux
-    // lung: it won't
-    // try testing.topString(source, "{ .\\LICENSE.txt }");
-
-    var result = try testing.topResult(source, null);
-    defer result.deinit();
-    try std.testing.expect(std.mem.find(u8, result.vm.stringValue(result.value.asString().?), "LICENSE.txt") != null);
 }
 
 test "file.open/read reads file contents" {
@@ -884,5 +793,3 @@ const metatable_mod = @import("metatable.zig");
 const root = @import("root.zig");
 const specs = @import("specs.zig");
 const HostResult = root.host.HostResult;
-
-const glob = @import("vendor/glob.zig");

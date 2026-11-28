@@ -1,0 +1,267 @@
+#! path strings !#
+
+const testing = import("std:testing")
+
+#* works on windows too *#
+const SEP = "/"
+
+#* both separators are accepted on the way in *#
+fn seps(s: string) -> string do
+  s:replace("\\", "/")
+end
+
+fn is_drive(p: string) -> bool do
+  len(p) >= 2 and p[1] == ":" and p[0]:alnum?()
+end
+
+#* true for "/a" and "c:/a", false for "a" *#
+pub fn is_abs(path: string) -> bool do
+  const p = seps(path)
+  return p:starts_with?(SEP) or (is_drive(p) and len(p) >= 3 and p[2] == SEP)
+end
+
+fn trim_end(s: string, ch: string) -> string do
+  let n = len(s)
+  while (n > 0 and s[n - 1] == ch) do
+    n = n - 1
+  end
+  s[0..n]
+end
+
+#* pieces of a normalized path, no empties and no "." *#
+fn comps(p: string) -> table<string> do
+  let out = {}
+  for part in p:split(SEP) do
+    if part != "" and part != "." do out:push(part) end
+  end
+  out
+end
+
+fn root_of(p: string) -> string do
+  if p:starts_with?(SEP) do return SEP end
+  if is_drive(p) do return p[0..2] end
+  ""
+end
+
+#*
+joins the parts with "/"
+
+a later absolute part wins, `join({"a", "/b"})` is "/b"
+*#
+pub fn join(parts: table<string>) -> string do
+  let out = ""
+  for part in parts do
+    const p = seps(part)
+    if p == "" do continue end
+    out = if (is_abs(p))
+      p
+    else if (out == "" or out:ends_with?(SEP))
+      out ~ p
+    else
+      out ~ SEP ~ p
+  end
+  out
+end
+
+#* everything before the last separator, or :nil when there's none *#
+pub fn dirname(path: string) -> string? do
+  const p = trim_end(seps(path), SEP)
+  if p == "" do
+    return if (path:starts_with?(SEP)) SEP else :nil
+  end
+
+  const i = p:reverse():index_of(SEP)
+  if i == :undef do return :nil end
+
+  const cut = len(p) - i - 1
+  if (cut == 0) SEP else p[0..cut]
+end
+
+#* the last part, after the last separator *#
+pub fn basename(path: string) -> string do
+  const p = trim_end(seps(path), SEP)
+  if (p == "") return SEP
+
+  const i = p:reverse():index_of(SEP)
+  if (i == :undef) return p
+  p[len(p) - i..]
+end
+
+#* the last suffix, so ".gz" for "a.tar.gz". :nil when there is none *#
+pub fn suffix(path: string) -> string? do
+  const name = basename(path)
+  const i = name:reverse():index_of(".")
+  if i == :undef do
+    return :nil
+  end
+
+  const dot = len(name) - i - 1
+
+  # the dot at 0 is a hidden file, not a suffix
+  if (dot == 0) return :nil
+  return name[dot..]
+end
+
+#* the basename without its last suffix, so "a.tar" for "a.tar.gz" *#
+pub fn stem(path: string) -> string do
+  const name = basename(path)
+  const ext = suffix(name)
+  if ext == :nil do
+    return name
+  end
+
+  return name[0..len(name) - len(ext)]
+end
+
+#* every suffix, so {".tar", ".gz"} for "a.tar.gz" *#
+pub fn suffixes(path: string) -> table<string> do
+  const name = basename(path)
+  let out = {}
+  let i = 1
+
+  while i < len(name) do
+    if name[i] != "." do
+      i = i + 1
+      continue
+    end
+    let stop = i + 1
+    while (stop < len(name) and name[stop] != ".") do
+      stop = stop + 1
+    end
+    out:push(name[i..stop])
+    i = stop
+  end
+  out
+end
+
+#* collapses "." and ".." and repeated separators *#
+pub fn normalize(path: string) -> string do
+  const p = seps(path)
+  const rooted = p:starts_with?(SEP)
+  const drive = is_drive(p)
+  const drive_abs = drive and len(p) >= 3 and p[2] == SEP
+
+  const root = if (rooted)
+    SEP
+  else if (drive_abs)
+    p[0..2] ~ SEP
+  else if (drive)
+    p[0..2]
+  else
+    ""
+
+  const start = if (rooted)
+    1
+  else if (drive_abs)
+    3
+  else if (drive)
+    2
+  else
+    0
+
+  let parts = {}
+  for part in p[start..]:split(SEP) do
+    if part == "" or part == "." do continue end
+    if part == ".." do
+      if (len(parts) > 0 and parts[len(parts) - 1] != "..")
+        parts:pop()
+      else
+        if root == "" or (drive and not drive_abs) do
+          parts:push(part)
+        end
+      continue
+    end
+    parts:push(part)
+  end
+
+  const body = parts:join(SEP)
+  if body == "" do
+    if root == "" do return "." end
+    return root
+  end
+  root ~ body
+end
+
+#* how to get from one path to another *#
+pub fn relative(from: string, to: string) -> !string do
+  const f = normalize(from)
+  const t = normalize(to)
+  if root_of(f) != root_of(t) do return {:err, :DifferentRoots} end
+
+  const fp = comps(f)
+  const tp = comps(t)
+  let same = 0
+  while (same < len(fp) and same < len(tp) and fp[same] == tp[same]) do
+    same = same + 1
+  end
+
+  let out = {}
+  let up = len(fp) - same
+  while up > 0 do
+    out:push("..")
+    up = up - 1
+  end
+  for part in tp[same..] do out:push(part) end
+
+  const rel = out:join(SEP)
+  {:ok, if (rel == "") "." else rel}
+end
+
+test "join" do
+  testing.expect_eq(join({"a", "b", "c"}), "a/b/c")?
+  testing.expect_eq(join({"a", "/b"}), "/b")?
+  testing.expect_eq(join({"a/", "b"}), "a/b")?
+  testing.expect_eq(join({"a\\", "b"}), "a/b")?
+  testing.expect_eq(join({}), "")?
+end
+
+test "dirname and basename" do
+  testing.expect_eq(dirname("src/vm/main.rv"), "src/vm")?
+  testing.expect_eq(dirname("/a"), "/")?
+  testing.expect_eq(dirname("main.rv"), :nil)?
+  testing.expect_eq(basename("src/vm/main.rv"), "main.rv")?
+  testing.expect_eq(basename("/a/"), "a")?
+end
+
+test "suffix and suffixes" do
+  testing.expect_eq(suffix("a.tar.gz"), ".gz")?
+  testing.expect_eq(suffix("abc"), :nil)?
+  testing.expect_eq(suffix(".bashrc"), :nil)?
+  testing.expect_eq(suffixes("a.tar.gz"), {".tar", ".gz"})?
+  testing.expect_eq(suffixes(".bashrc"), {})?
+end
+
+test "is_abs" do
+  testing.expect_eq(is_abs("/a"), :true)?
+  testing.expect_eq(is_abs("c:\\a"), :true)?
+  testing.expect_eq(is_abs("a/b"), :false)?
+  testing.expect_eq(is_abs("c:a"), :false)?
+end
+
+test "stem" do
+  testing.expect_eq(stem("src/a.tar.gz"), "a.tar")?
+  testing.expect_eq(stem("main.rv"), "main")?
+  testing.expect_eq(stem(".bashrc"), ".bashrc")?
+  testing.expect_eq(stem("abc"), "abc")?
+end
+
+test "normalize" do
+  testing.expect_eq(normalize("a/./b//c"), "a/b/c")?
+  testing.expect_eq(normalize("a/../b"), "b")?
+  testing.expect_eq(normalize("../a/../b"), "../b")?
+  testing.expect_eq(normalize("/a/../../b"), "/b")?
+  testing.expect_eq(normalize(""), ".")?
+end
+
+test "relative" do
+  testing.expect_eq(relative("src", "src/vm/main.rv")?, "vm/main.rv")?
+  testing.expect_eq(relative("src/vm", "src/base")?, "../base")?
+  testing.expect_eq(relative("a", "a")?, ".")?
+  testing.expect_eq(relative("/a/b", "/a/c")?, "../c")?
+end
+
+test "relative across roots is an error" do
+  match relative("/a", "b")
+  | {:err, :DifferentRoots} => :ok
+  | other => panic("wanted :DifferentRoots, got #{other}")
+end

@@ -40,6 +40,7 @@ pub const Group = struct {
 pub const groups: []const Group = &.{
     Group.init("top", @embedFile("top.rv"), &.{ @import("root.zig").root_impls, @import("root.zig").os_impls }),
     Group.init("os", @embedFile("os.rv"), &.{ @import("root.zig").os_module_impls, @import("fs.zig").impls }),
+    Group.init("glob", @embedFile("glob.rv"), &.{@import("glob.zig").impls}),
     Group.init("proc", @embedFile("proc.rv"), &.{@import("proc.zig").impls}),
     Group.init("chan", @embedFile("chan.rv"), &.{@import("root.zig").chan_impls}),
     Group.init("fiber", @embedFile("fiber.rv"), &.{@import("root.zig").fiber_impls}),
@@ -222,7 +223,7 @@ fn checkImplSig(spec: FnSpec) !void {
 }
 
 const os_fs_fns = std.StaticStringMap(void).initComptime(.{
-    .{"readdir"}, .{"exists?"}, .{"remove"}, .{"mkdir"}, .{"touch"}, .{"copy"}, .{"rename"}, .{"stat"}, .{"glob"}, .{"chdir"},
+    .{"readdir"}, .{"exists?"}, .{"remove"}, .{"mkdir"}, .{"touch"}, .{"copy"}, .{"rename"}, .{"stat"}, .{"chdir"},
 });
 
 /// drop specs of compiled-out modules
@@ -236,6 +237,7 @@ fn dropDisabledModules(alloc: std.mem.Allocator, specs: []FnSpec) ![]FnSpec {
             ((std.mem.eql(u8, s.head.module.?, "ffi") and !ffi_on) or
                 (std.mem.eql(u8, s.head.module.?, "http") and !http_on) or
                 (std.mem.eql(u8, s.head.module.?, "file") and !fs_on) or
+                (std.mem.eql(u8, s.head.module.?, "glob") and !fs_on) or
                 (std.mem.eql(u8, s.head.module.?, "proc") and !fs_on) or
                 (std.mem.eql(u8, s.head.module.?, "os") and !fs_on and os_fs_fns.has(s.name)) or
                 (std.mem.eql(u8, s.head.module.?, "net") and !net_on));

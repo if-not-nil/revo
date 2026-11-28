@@ -44,23 +44,6 @@ pub declare os = {
     atime: number,
     ctime: number,
   },
-  #*
-  find files with a patern, quite like python's glob
-  ```revo
-  rεvo > os.glob("src/*.md")
-  {
-    "./src/README.md",
-  }
-  rεvo > os.glob("src/**/*.md")
-  {
-    "./src/capi/README.md", "./src/lsp/README.md", "./src/vm/README.md",
-  }
-  ```
-  `depth` defaults to :false, when :true it'll cause `**` to match on all subdirectories N levels deep, until it reaches the end. could be quite cpu heavy
-  `recursive` defaults to :false, it means "infinite depth"
-```
-  *#
-  glob: fn(pattern: string, recursive: bool?, depth_limit: number?) -> !table,
   #* read input options *#
   InputOpts: {
     ?delimiter: string | :nil | :eof,
