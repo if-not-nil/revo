@@ -2116,9 +2116,35 @@ const SemanticChecker = struct {
                     );
                 }
             },
-            .eq, .neq, .lt, .gt, .lte, .gte => {},
+            .eq, .neq => {
+                if (!equalityPossible(l, r) or !equalityPossible(r, l)) {
+                    try self.appendWarn(
+                        try self.alloc.print("{s} can never be equal to {s}", .{ try type_syntax.formatTypeOpts(self.alloc, l, .{}), try type_syntax.formatTypeOpts(self.alloc, r, .{}) }),
+                        span,
+                        "never equal",
+                        "impossible-comparison",
+                    );
+                }
+            },
+            .lt, .gt, .lte, .gte => {},
             .@"union" => unreachable,
         }
+    }
+
+    /// only atoms, numbers and strings are judged
+    fn equalityPossible(subject: types_mod.TypeInfo, other: types_mod.TypeInfo) bool {
+        const cover: types_mod.MatchCover = switch (other.tag) {
+            .atom => |a| blk: {
+                // the empty atom is "any atom"
+                if (cst.atomName(a).len == 0) return true;
+                break :blk .{ .atom = a };
+            },
+            .number => .number,
+            .string => .string,
+            else => return true,
+        };
+        if (subject.tag == .atom and cst.atomName(subject.tag.atom).len == 0) return true;
+        return types_mod.matchOverlaps(subject, cover);
     }
 
     fn trackAssignTarget(self: *SemanticChecker, target: *const cst.CstNode, value_type: types_mod.TypeInfo, value_span: Lexer.Span) !void {
