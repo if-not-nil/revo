@@ -110,7 +110,7 @@ revo
 - [`neovim`](https://revo.lung.fyi/editors/#neovim)
 - [`helix`](https://revo.lung.fyi/editors/#helix)
 - `emacs`
-  there is a literate emacs plugin with setup instructions at [Emacs.org](https://github.com/if-not-nil/revo/blob/main/extra/Emacs.org)
+  there is a literate emacs plugin with setup instructions at [Emacs.org](./extra/Emacs.org)
 
 ### made with revo
 
@@ -126,10 +126,10 @@ you can extend or embed revo from (essentially) any language
 
 four bindings for two ABIs, all of them embed revo and load extensions:
 
-- [zig](https://github.com/if-not-nil/revo/tree/main/examples/foreign/zig)
-- [c](https://github.com/if-not-nil/revo/tree/main/examples/foreign/c)
-- [rust](https://github.com/if-not-nil/revo/tree/main/extra/rust)
-- [odin](https://github.com/if-not-nil/revo/tree/main/extra/odin)
+- [zig](./examples/foreign/zig)
+- [c](./examples/foreign/c)
+- [rust](./extra/rust)
+- [odin](./extra/odin)
 
 ### credits
 
