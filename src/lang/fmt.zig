@@ -78,6 +78,13 @@ test "formatter" {
         \\type Point = {x: number}
         \\
         },
+        .{ .name = "unions get spaced bars", .src =
+        \\declare x = {Opts: {?type: :tcp|:udp}, f: fn(a: number|:nil) -> :nil}
+        \\
+        , .want =
+        \\declare x = {Opts: {?type: :tcp | :udp}, f: fn(a: number | :nil) -> :nil}
+        \\
+        },
         .{ .name = "spacing stays put", .src =
         \\let r = file.open("x")?:read()
         \\pub declare f = fn(a: any) -> !any/:Fail
@@ -1911,15 +1918,17 @@ fn separator(prev2: ?Item, p: Item, c: Item, next: ?Item) []const u8 {
         (prev2 == null or !endsExpr(prev2.?.kind))) return "";
     // braces hug what they hold: `{a = 1}`, `{token: string}`, `{}`, `{(x)}`
     if (p.kind == .lsquiggly or c.kind == .rsquiggly) return "";
+    // `|` (type unions, match arms) always gets one space each side: `number | :nil`
+    if (p.kind == .bar or c.kind == .bar) return " ";
     // `f(x)` is a call, `f (x)` is not (also `f<T>(x)`)
     if (c.kind == .lparen) return gap;
     // `?` hugs a postfix target (`x?:read()`) but spaces in prefix
     // positions (`, ?opts`, `a: ?number`)
     if (c.kind == .huh) return if (oneOf(p.kind, &.{ .lparen, .lbracket }) or endsExpr(p.kind)) "" else " ";
-    // `/ < > |` keep their gaps: tight in types (`!any/:Fail`, `make<number>`,
-    // `number|:nil`), spaced as operators
-    if (oneOf(p.kind, &.{ .slash, .lt, .gt, .bar }) or
-        oneOf(c.kind, &.{ .slash, .lt, .gt, .bar })) return gap;
+    // `/ < >` keep their gaps: tight in types (`!any/:Fail`, `make<number>`),
+    // spaced as operators
+    if (oneOf(p.kind, &.{ .slash, .lt, .gt }) or
+        oneOf(c.kind, &.{ .slash, .lt, .gt })) return gap;
 
     if (oneOf(c.kind, &.{ .comma, .semicolon, .rparen, .rbracket, .dot, .dotdot, .colon })) return "";
     if (p.kind == .dotdot) return if (p.in_slice) "" else gap;
