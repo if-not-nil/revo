@@ -329,9 +329,10 @@ pub fn emitStorageLoad(self: *Compiler, storage: VarStorage) !void {
 
 pub const PatternSrc = union(enum) { reg: usize, storage: VarStorage };
 
-/// fetch table element idx from src, leaves it on stack top.
+/// fetch table element idx from src, leaves it on stack top; a `..rest` item
+/// fetches `src[idx..]` instead. returns the pattern to bind the value to.
 /// reg sources move to a fresh register first, storage sources load directly
-pub fn fetchPatternElem(self: *Compiler, src: PatternSrc, idx: usize) !void {
+pub fn fetchPatternElem(self: *Compiler, src: PatternSrc, idx: usize, item: *const Node) !*const Node {
     switch (src) {
         .reg => |r| {
             const mv_dst = try locals.pushRegister(self);
@@ -341,7 +342,14 @@ pub fn fetchPatternElem(self: *Compiler, src: PatternSrc, idx: usize) !void {
         .storage => |s| try emitStorageLoad(self, s),
     }
     try self.emit(.load_small_int, idx);
+    if (cst.patternRest(item)) |rest| {
+        try self.emit(.load_nil, 0);
+        try self.emit(.load_nil, 0);
+        try self.emit(.slice, 0);
+        return rest;
+    }
     try self.emit(.table_get, 0);
+    return item;
 }
 
 pub fn emitLoopRecurse(
@@ -593,7 +601,7 @@ fn collectBindNames(alloc: std.mem.Allocator, pattern: *const Node, out: *std.Ar
         },
         .table => |tbl| for (tbl.entries) |entry| {
             if (entry != .bare) continue;
-            try collectBindNames(alloc, entry.bare.value, out);
+            try collectBindNames(alloc, cst.patternRest(entry.bare.value) orelse entry.bare.value, out);
         },
         .ascribed => |a| try collectBindNames(alloc, a.expr, out),
         else => {},
@@ -618,7 +626,7 @@ pub fn bindMatchPattern(
             for (tbl.entries) |entry| {
                 if (entry != .bare) continue;
                 const item = entry.bare.value;
-                const iu = cst.unwrapParen(item) orelse {
+                const iu = cst.unwrapParen(cst.patternRest(item) orelse item) orelse {
                     idx += 1;
                     continue;
                 };
@@ -629,11 +637,11 @@ pub fn bindMatchPattern(
                             idx += 1;
                             continue;
                         }
-                        try fetchPatternElem(self, .{ .storage = subject }, idx);
+                        _ = try fetchPatternElem(self, .{ .storage = subject }, idx, item);
                         try bindMatchIdent(self, name);
                     },
                     .table, .ascribed => {
-                        try fetchPatternElem(self, .{ .storage = subject }, idx);
+                        _ = try fetchPatternElem(self, .{ .storage = subject }, idx, item);
 
                         // temp for nested pattern
                         const nested_slot = try locals.declareLocal(self, "__bind_tmp", false);
@@ -699,23 +707,29 @@ pub fn compilePatternChecks(
             try fail_jumps.append(self.alloc, try self.jump(.jump_if_false));
 
             // alen counts the array part only
-            //  , hash entries don't matter
+            //  , hash entries don't matter; a trailing `..rest` makes it at-least
             var bare_count: usize = 0;
-            for (tbl.entries) |entry| if (entry == .bare) {
-                bare_count += 1;
+            var has_rest = false;
+            for (tbl.entries, 0..) |entry, i| if (entry == .bare) {
+                if (cst.patternRest(entry.bare.value)) |r| {
+                    if (i + 1 != tbl.entries.len) return self.fail(.UnsupportedSyntax, entry.bare.value, "`..rest` goes last in a table pattern");
+                    if (r.kind != .ident) return self.fail(.UnsupportedSyntax, r, "`..` in a table pattern takes a name");
+                    has_rest = true;
+                } else bare_count += 1;
             };
             try self.emit(.load_builtin_global, try self.vm.internAtom("table"));
             try self.emit(.table_get_atom, try self.vm.internAtom("alen"));
             try emitStorageLoad(self, subject);
             try self.emit(.call, 1);
             try self.@"const"(Value.new.num(bare_count));
-            try self.emit(.eq, 0);
+            try self.emit(if (has_rest) .gte else .eq, 0);
             try fail_jumps.append(self.alloc, try self.jump(.jump_if_false));
 
             var idx: usize = 0;
             for (tbl.entries) |entry| {
                 if (entry != .bare) continue;
                 const item = entry.bare.value;
+                if (cst.patternRest(item) != null) break;
                 const iu = cst.unwrapParen(item);
                 if (iu != null and iu.?.kind == .ident) {
                     if (cst.isDiscardName(iu.?.kind.ident.tok.text)) {
@@ -1104,6 +1118,8 @@ fn patternTypeInfo(self: *Compiler, pattern: *const Node) ?types_mod.TypeInfo {
             for (tbl.entries) |entry| {
                 if (entry != .bare) continue;
                 const item = entry.bare.value;
+                // no fixed shape to narrow to
+                if (cst.patternRest(item) != null) break :blk null;
                 var buf: [16]u8 = undefined;
                 const name = std.mem.print(&buf, "{d}", .{idx}) catch break :blk null;
                 const owned = self.alloc.dupe(u8, name) catch break :blk null;

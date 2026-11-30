@@ -162,12 +162,13 @@ fn patternSubsumes(prior: *const cst.CstNode, cur: *const cst.CstNode) bool {
             if (c.kind != .table) return false;
             const ct = c.kind.table;
             // only bare-vs-bare compares destructure
+            // a `..rest` length is open, so neither side is a fixed shape
             var pn: usize = 0;
-            for (pt.entries) |e| if (e == .bare) {
+            for (pt.entries) |e| if (e == .bare and cst.patternRest(e.bare.value) == null) {
                 pn += 1;
             } else return false;
             var cn: usize = 0;
-            for (ct.entries) |e| if (e == .bare) {
+            for (ct.entries) |e| if (e == .bare and cst.patternRest(e.bare.value) == null) {
                 cn += 1;
             } else return false;
             if (pn != cn) return false;
@@ -1781,7 +1782,7 @@ const SemanticChecker = struct {
             .table => |tbl| {
                 for (tbl.entries) |entry| {
                     if (entry != .bare) continue;
-                    _ = try self.declarePatternNamesSeen(entry.bare.value, seen);
+                    _ = try self.declarePatternNamesSeen(cst.patternRest(entry.bare.value) orelse entry.bare.value, seen);
                 }
             },
             .ascribed => |a| {
@@ -2020,6 +2021,11 @@ const SemanticChecker = struct {
     fn annotatePatternTargets(self: *SemanticChecker, pattern: *const cst.CstNode, context: types_mod.TypeInfo) !void {
         const entries = cst.patternBareEntries(pattern) orelse return;
         for (entries, 0..) |entry, i| {
+            // a `..rest` gets a fresh table, no element type to hold it to
+            if (cst.patternRest(entry.bare.value)) |rest| {
+                _ = self.annotate(rest, .{ .tag = .any });
+                continue;
+            }
             const item = entry.bare.value;
             const iu = cst.unwrapParen(item) orelse continue;
             const elem = patternElemType(self, context, i) orelse types_mod.TypeInfo{ .tag = .any };

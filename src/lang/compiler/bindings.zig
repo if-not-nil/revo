@@ -92,8 +92,8 @@ pub fn bindDeclaredPattern(
             // only keyless tables destructure; keyed handled by callers
             for (tbl.entries, 0..) |entry, idx| {
                 if (entry != .bare) continue;
-                try control.fetchPatternElem(self, .{ .reg = source_idx }, idx);
-                try bindDeclaredPattern(self, entry.bare.value, self.active_registers - 1, kind);
+                const target = try control.fetchPatternElem(self, .{ .reg = source_idx }, idx, entry.bare.value);
+                try bindDeclaredPattern(self, target, self.active_registers - 1, kind);
             }
         },
 
@@ -118,7 +118,7 @@ pub fn declarePatternLocals(
         .table => |tbl| {
             for (tbl.entries) |entry| {
                 if (entry != .bare) continue;
-                try declarePatternLocals(self, entry.bare.value, mutable);
+                try declarePatternLocals(self, cst.patternRest(entry.bare.value) orelse entry.bare.value, mutable);
             }
         },
         .ascribed => |a| try declarePatternLocals(self, a.expr, mutable),
@@ -141,7 +141,7 @@ pub fn collectPatternNames(
         .table => |tbl| {
             for (tbl.entries) |entry| {
                 if (entry != .bare) continue;
-                try collectPatternNames(entry.bare.value, out, alloc);
+                try collectPatternNames(cst.patternRest(entry.bare.value) orelse entry.bare.value, out, alloc);
             }
         },
         .ascribed => |a| try collectPatternNames(a.expr, out, alloc),
@@ -163,7 +163,7 @@ pub fn declareGlobalPattern(
         .table => |tbl| {
             for (tbl.entries) |entry| {
                 if (entry != .bare) continue;
-                try declareGlobalPattern(self, entry.bare.value);
+                try declareGlobalPattern(self, cst.patternRest(entry.bare.value) orelse entry.bare.value);
             }
         },
         .ascribed => |a| try declareGlobalPattern(self, a.expr),
@@ -196,7 +196,7 @@ pub fn bindPattern(
             for (tbl.entries) |entry| {
                 if (entry != .bare) continue;
                 const item = entry.bare.value;
-                const iu = cst.unwrapParen(item) orelse {
+                const iu = cst.unwrapParen(cst.patternRest(item) orelse item) orelse {
                     idx += 1;
                     continue;
                 };
@@ -207,7 +207,7 @@ pub fn bindPattern(
                             idx += 1;
                             continue;
                         }
-                        try control.fetchPatternElem(self, .{ .reg = source_idx }, idx);
+                        _ = try control.fetchPatternElem(self, .{ .reg = source_idx }, idx, item);
 
                         try self.emit(
                             if (is_mutable) .store_user_global else .store_user_global_const,
@@ -215,9 +215,9 @@ pub fn bindPattern(
                         );
                     },
                     .table, .ascribed => {
-                        try control.fetchPatternElem(self, .{ .reg = source_idx }, idx);
+                        const target = try control.fetchPatternElem(self, .{ .reg = source_idx }, idx, item);
 
-                        try bindPattern(self, item, self.active_registers - 1, kind);
+                        try bindPattern(self, target, self.active_registers - 1, kind);
                     },
                     else => {},
                 }
@@ -245,14 +245,14 @@ fn storePattern(self: *Compiler, pattern: *const Node, source_idx: usize) !void 
             for (tbl.entries) |entry| {
                 if (entry != .bare) continue;
                 const item = entry.bare.value;
-                const iu = cst.unwrapParen(item);
+                const iu = cst.unwrapParen(cst.patternRest(item) orelse item);
                 const patternish = if (iu) |v| v.kind == .ident or v.kind == .table or v.kind == .ascribed else false;
                 if (!patternish) {
                     idx += 1;
                     continue;
                 }
-                try control.fetchPatternElem(self, .{ .reg = source_idx }, idx);
-                try storePattern(self, item, self.active_registers - 1);
+                const target = try control.fetchPatternElem(self, .{ .reg = source_idx }, idx, item);
+                try storePattern(self, target, self.active_registers - 1);
                 idx += 1;
             }
         },
@@ -373,25 +373,28 @@ pub fn validateTablePatternShape(
     value: *const Node,
     context: []const u8,
 ) !void {
+    // exact arity on the array part, at-least with a `..rest`
+    // ; hash entries dont matter
+    var want: usize = 0;
+    var has_rest = false;
+    for (pattern, 0..) |entry, i| if (entry == .bare) {
+        if (cst.patternRest(entry.bare.value)) |r| {
+            if (i + 1 != pattern.len) return self.fail(.UnsupportedSyntax, entry.bare.value, "`..rest` goes last in a table pattern");
+            if (r.kind != .ident) return self.fail(.UnsupportedSyntax, r, "`..` in a table pattern takes a name");
+            has_rest = true;
+        } else want += 1;
+    };
+
     const vu = cst.unwrapParen(value);
     if (vu == null or vu.?.kind != .table) return;
-    // only array part counts
-    // , hash entries dont matter
     var got: usize = 0;
     for (vu.?.kind.table.entries) |entry| {
         if (entry == .bare) got += 1;
     }
-
-    // exact arity on the array part
-    // ; hash entries dont matter
-    var want: usize = 0;
-    for (pattern) |entry| {
-        if (entry == .bare) want += 1;
-    }
-    if (got == want) return;
+    if (got == want or (has_rest and got > want)) return;
     const msg = try self.alloc.print(
-        "table {s} expects {d} items, got {d}",
-        .{ context, want, got },
+        "table {s} expects {s}{d} items, got {d}",
+        .{ context, if (has_rest) "at least " else "", want, got },
     );
     return self.fail(.ParseError, value, msg);
 }

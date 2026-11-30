@@ -108,6 +108,37 @@ test "match table patterns fall through on shape mismatch" {
     , 3);
 }
 
+test "match table rest patterns" {
+    // `..rest` takes what the fixed elements leave, as a new table
+    try t.topNumber(
+        \\ match {1, 2, 3, 4}
+        \\ | {_, _, ..rest} => rest[0] * 10 + rest[1]
+        \\ | _ => 0
+    , 34);
+    try t.topNumber(
+        \\ match {1, 2}
+        \\ | {a, b, ..rest} => len(rest)
+        \\ | _ => 9
+    , 0);
+    // fewer elements than the fixed ones fall through
+    try t.topNumber(
+        \\ match {1}
+        \\ | {_, _, ..rest} => 1
+        \\ | _ => 2
+    , 2);
+    try t.topNumber(
+        \\ match {7, 8}
+        \\ | {x, .._} => x
+        \\ | _ => 0
+    , 7);
+    try t.expectCompileError(
+        \\ match {1, 2}
+        \\ | {..r, x} => x
+        \\ | _ => 0
+    , .UnsupportedSyntax);
+    try t.expectCompileError("let x = 1 {1, ..x}", .UnsupportedSyntax);
+}
+
 test "match range patterns" {
     // `lo..hi` matches like `for i in lo..hi`: lo inclusive, hi exclusive
     const src =

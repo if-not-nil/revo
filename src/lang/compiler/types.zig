@@ -1421,7 +1421,8 @@ fn patternCover(scope: AliasScope, node: *const cst.CstNode) MatchCover {
             // keyed/computed entries are not positional shapes
             for (t.entries) |entry| {
                 switch (entry) {
-                    .bare => {},
+                    // `..rest` takes any length, so no fixed shape
+                    .bare => |b| if (cst.patternRest(b.value) != null) break :blk .other,
                     .keyed, .computed => break :blk .other,
                 }
             }

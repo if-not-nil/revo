@@ -1703,6 +1703,19 @@ fn parseTable(self: *Parser, start: Token) anyerror!*CstNode {
             continue;
         }
 
+        // `..rest`, only a match pattern takes it, the compiler rejects it elsewhere
+        if (self.check(.dotdot)) {
+            const dot1_tok = self.advance();
+            const rest = try self.parseExpression(6);
+            end_span = rest.span;
+            try entries.append(self.alloc, .{ .bare = .{ .value = try self.allocCst(Span.merge(dot1_tok.span(), rest.span), .{
+                .for_range = .{ .start = null, .dot1_tok = dot1_tok, .mid = rest, .dot2_tok = null, .end = null },
+            }) } });
+            if (!self.match(.comma)) break;
+            try commas.append(self.alloc, self.prevToken());
+            continue;
+        }
+
         // `{end = 1}`, a key takes any name, same as after a `.`
         const first = if (self.peek().type.isKeyword() and self.peekAt(1).type == .assign) blk: {
             const tok = self.advance();

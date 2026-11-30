@@ -95,6 +95,17 @@ test "formatter" {
         \\const x: number? = 1
         \\
         },
+        .{ .name = "a rest pattern keeps its space", .src =
+        \\match t
+        \\| {_,..rest} => rest
+        \\| 1..5 => 1
+        \\
+        , .want =
+        \\match t
+        \\| {_, ..rest} => rest
+        \\| 1..5 => 1
+        \\
+        },
         .{ .name = "spacing stays put", .src =
         \\let r = file.open("x")?:read()
         \\pub declare f = fn(a: any) -> !any/:Fail
@@ -1964,6 +1975,8 @@ fn separator(prev2: ?Item, p: Item, c: Item, next: ?Item) []const u8 {
     if (oneOf(p.kind, &.{ .slash, .lt, .gt, .bar }) or
         oneOf(c.kind, &.{ .slash, .lt, .gt, .bar })) return gap;
 
+    // `{a, ..rest}`
+    if (c.kind == .dotdot and p.kind == .comma) return " ";
     if (oneOf(c.kind, &.{ .comma, .semicolon, .rparen, .rbracket, .dot, .dotdot, .colon })) return "";
     if (p.kind == .dotdot) return if (p.in_slice) "" else gap;
     if (oneOf(p.kind, &.{ .lparen, .lbracket, .dot, .huh, .bang })) return "";
