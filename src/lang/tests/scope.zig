@@ -144,6 +144,32 @@ test "table let binding initializes locals" {
     , 3);
 }
 
+test "table let binding rest takes the remaining elements" {
+    try t.topNumber(
+        \\ let {a, ..r} = {1, 2, 3}
+        \\ a * 100 + r[0] * 10 + r[1]
+    , 123);
+    try t.topNumber(
+        \\ const {x, .._} = {4, 5}
+        \\ x
+    , 4);
+    try t.topNumber(
+        \\ fn f(u) do
+        \\   let {p, q, ..s} = u
+        \\   p + q + len(s)
+        \\ end
+        \\ f({1, 2}) + f({1, 2, 3, 4})
+    , 8);
+    try t.topNumber(
+        \\ let m = 0
+        \\ let n = {}
+        \\ {m, ..n} = {1, 2, 3}
+        \\ m + len(n)
+    , 3);
+    try t.expectCompileError("let {a, b, ..r} = {1}", .ParseError);
+    try t.expectCompileError("let {..r, a} = {1, 2}", .UnsupportedSyntax);
+}
+
 test "table let binding with ascriptions binds inner" {
     try t.topNumber(
         \\ let {a: number} = {41}

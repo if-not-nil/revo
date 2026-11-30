@@ -85,6 +85,34 @@ test "formatter" {
         \\declare x = {Opts: {?type: :tcp | :udp}, f: fn(a: number | :nil) -> :nil}
         \\
         },
+        .{ .name = "a type hugging its name gets a space", .src =
+        \\declare o = {Opts: {?timeout:number, n:number?, mode::tcp}}
+        \\declare f = fn(a:number, ?b:string) -> :nil
+        \\let s = sock:read()
+        \\fn g(a:number, ?b:string = "x") -> number a
+        \\const x:number? = 1
+        \\
+        , .want =
+        \\declare o = {Opts: {?timeout: number, n: number?, mode: :tcp}}
+        \\declare f = fn(a: number, ?b: string) -> :nil
+        \\let s = sock:read()
+        \\
+        \\fn g(a: number, ?b: string = "x") -> number a
+        \\
+        \\const x: number? = 1
+        \\
+        },
+        .{ .name = "a rest pattern keeps its space", .src =
+        \\match t
+        \\| {_,..rest} => rest
+        \\| 1..5 => 1
+        \\
+        , .want =
+        \\match t
+        \\| {_, ..rest} => rest
+        \\| 1..5 => 1
+        \\
+        },
         .{ .name = "spacing stays put", .src =
         \\let r = file.open("x")?:read()
         \\pub declare f = fn(a: any) -> !any/:Fail
@@ -794,6 +822,12 @@ test "formatter" {
         \\for i in 0..2.. do break i end
         \\for i in 0.. 3
         \\
+        , .want =
+        \\for i in 0.. do break i end
+        \\for i in ..3 do break i end
+        \\for i in 0..2.. do break i end
+        \\for i in 0.. 3
+        \\
         },
         .{ .name = "a slice's `..` hugs both sides", .src =
         \\let xs = {1, 2, 3}
@@ -1123,8 +1157,9 @@ pub fn format(allocator: std.mem.Allocator, source: []const u8) FormatError![]u8
     var walk: Walk = .{ .alloc = arena, .source = source };
     walk.visit(root);
     if (walk.failed) return error.OutOfMemory;
+    for (try cst.retainedTokens(arena, root)) |tok| if (tok.type == .colon) try walk.colons.append(arena, tok.start);
     // sorted, so `has` can binary search them
-    for ([_][]usize{ walk.drops.items, walk.ends.items, walk.cuts.items, walk.seps.items, walk.cond_dos.items, walk.slice_dots.items }) |set|
+    for ([_][]usize{ walk.drops.items, walk.ends.items, walk.cuts.items, walk.seps.items, walk.cond_dos.items, walk.slice_dots.items, walk.colons.items }) |set|
         std.mem.sort(usize, set, {}, std.sort.asc(usize));
 
     const items = try collectItems(arena, source, lexed, &walk);
@@ -1223,7 +1258,13 @@ fn sameTokens(arena: std.mem.Allocator, lexed: Lexer.LexOutput, w: *const Walk, 
     var want: std.ArrayList(Lexer.Token) = .empty;
     for (lexed.tokens) |tok| {
         while (o < opens.len and opens[o] <= tok.start) : (o += 1) if (opens[o] == tok.start) try want.append(arena, open);
-        if (!has(w.drops.items, tok.start)) try want.append(arena, tok);
+        if (splitAtom(w, tok)) |name| {
+            var colon = tok;
+            colon.type = .colon;
+            colon.text = ":";
+            try want.append(arena, colon);
+            try want.append(arena, name);
+        } else if (!has(w.drops.items, tok.start)) try want.append(arena, tok);
         while (c < closes.len and closes[c] <= tok.end) : (c += 1) if (closes[c] == tok.end) try want.append(arena, close);
     }
     if (got.len != want.items.len) return false;
@@ -1237,6 +1278,16 @@ fn sameTokens(arena: std.mem.Allocator, lexed: Lexer.LexOutput, w: *const Walk, 
         if (oneOf(g.type, &.{ .lparen, .lt }) and after_expr and g.space_before != x.space_before) return false;
     }
     return true;
+}
+
+/// the name half of an atom the parser split into `:` and a type name
+fn splitAtom(w: *const Walk, tok: Lexer.Token) ?Lexer.Token {
+    if (tok.type != .atom or !has(w.colons.items, tok.start)) return null;
+    var name = tok;
+    name.type = TokenType.of_string.get(tok.text[1..]) orelse .ident;
+    name.text = tok.text[1..];
+    name.start = tok.start + 1;
+    return name;
 }
 
 /// a comment's later lines move with the code and lose trailing whitespace,
@@ -1283,6 +1334,9 @@ const Walk = struct {
     /// offsets of the top-level statements that get a blank line before them
     seps: std.ArrayList(usize) = .empty,
     slice_dots: std.ArrayList(usize) = .empty,
+    /// offsets of every `:` the parser kept; one that starts an atom token is a
+    /// type's `name:T` the parser split, printed as `name: T`
+    colons: std.ArrayList(usize) = .empty,
 
     /// append and flag oom so the walk stops
     fn push(self: *Walk, list: anytype, item: std.meta.Child(@TypeOf(list.items))) void {
@@ -1506,6 +1560,12 @@ fn collectItems(arena: std.mem.Allocator, source: []const u8, lexed: Lexer.LexOu
         if (kind == .kw_end and !has(w.ends.items, tok.start)) kind = .ident;
 
         while (next < synth.items.len and synth.items[next].start <= tok.start) : (next += 1) try items.append(arena, synth.items[next]);
+        if (splitAtom(w, tok)) |name| {
+            try items.append(arena, .{ .text = ":", .kind = .colon, .line = tok.line, .start = tok.start, .src_col = srcCol(source, tok.start), .space_before = tok.space_before });
+            try items.append(arena, .{ .text = name.text, .kind = name.type, .line = tok.line, .start = name.start, .src_col = srcCol(source, name.start), .space_before = true });
+            dropped_gap = false;
+            continue;
+        }
         try items.append(arena, .{
             .text = source[tok.start..end],
             .kind = kind,
@@ -1930,6 +1990,8 @@ fn separator(prev2: ?Item, p: Item, c: Item, next: ?Item) []const u8 {
     if (oneOf(p.kind, &.{ .slash, .lt, .gt }) or
         oneOf(c.kind, &.{ .slash, .lt, .gt })) return gap;
 
+    // `{a, ..rest}`, `for i in ..5`
+    if (c.kind == .dotdot and (p.kind == .comma or p.kind.isKeyword())) return " ";
     if (oneOf(c.kind, &.{ .comma, .semicolon, .rparen, .rbracket, .dot, .dotdot, .colon })) return "";
     if (p.kind == .dotdot) return if (p.in_slice) "" else gap;
     if (oneOf(p.kind, &.{ .lparen, .lbracket, .dot, .huh, .bang })) return "";

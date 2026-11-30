@@ -1056,6 +1056,15 @@ pub fn isTablePattern(node: *const CstNode) bool {
     return patternBareEntries(node) != null;
 }
 
+/// the binder of a `..rest` table pattern entry, which parses as an open range
+/// with only an end
+pub fn patternRest(node: *const CstNode) ?*CstNode {
+    const u = unwrapParen(node) orelse return null;
+    if (u.kind != .for_range) return null;
+    const r = u.kind.for_range;
+    return if (r.start == null and r.dot2_tok == null) r.mid else null;
+}
+
 /// bare values of a keyless table in order; null when keyed/computed present
 pub fn patternBareEntries(node: *const CstNode) ?[]const CstEntry {
     const u = unwrapParen(node) orelse return null;
