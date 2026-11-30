@@ -1262,6 +1262,12 @@ fn parseTypeExpr(self: *Parser) anyerror!*cst.CstType {
     return try type_syntax.parseCstTypeExpr(self.tokens, &self.pos, self.alloc);
 }
 
+/// a name's `: T`, `x:T` included; null when no type follows
+fn parseColonType(self: *Parser) anyerror!?type_syntax.ColonType {
+    if (self.lexer != null) return try type_syntax.parseCstColonTypeFromStream(self, self.alloc);
+    return try type_syntax.parseCstColonType(self.tokens, &self.pos, self.alloc);
+}
+
 /// `const`/`let` binding with `{...}` destructuring
 fn parseBinding(self: *Parser, comptime kind_in: cst.DeclKind, start: Token) anyerror!*CstNode {
     const kind: cst.DeclKind = if (self.bindingScope())
@@ -1288,12 +1294,9 @@ fn parseBinding(self: *Parser, comptime kind_in: cst.DeclKind, start: Token) any
         }
     };
 
-    var colon_tok: ?Token = null;
-    var type_name: ?*cst.CstType = null;
-    if (self.match(.colon)) {
-        colon_tok = self.prevToken();
-        type_name = try self.parseTypeExpr();
-    }
+    const ct = try self.parseColonType();
+    const colon_tok: ?Token = if (ct) |c| c.colon_tok else null;
+    const type_name: ?*cst.CstType = if (ct) |c| c.type else null;
     const eq_tok = try self.expect(.assign);
     const value = try self.parseStatementExpression(0);
 
@@ -1868,9 +1871,9 @@ fn parseParamList(self: *Parser, terminator: TokenType) anyerror!cst.ParamList {
         const name = try self.expectIdent();
         var param: cst.CstParam = .{ .name_tok = name, .qmark_tok = qmark_tok };
 
-        if (self.match(.colon)) {
-            param.colon_tok = self.prevToken();
-            param.type = try self.parseTypeExpr();
+        if (try self.parseColonType()) |ct| {
+            param.colon_tok = ct.colon_tok;
+            param.type = ct.type;
         }
         if (self.match(.assign)) {
             param.eq_tok = self.prevToken();

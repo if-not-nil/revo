@@ -23,6 +23,25 @@ test "function with multiple parameters" {
     , 60);
 }
 
+test "a param or binding type can hug its name" {
+    try t.topNumber(
+        \\ fn f(a:number, ?b:number = 1) -> number a * 2 + b
+        \\ const x:number = 4
+        \\ let y:number? = 1
+        \\ f(x) + y
+    , 10);
+    // `obj:m()` is still a method call
+    try t.topNumber(
+        \\ let o = {v = 3}
+        \\ fn o:get(k:number) self.v + k
+        \\ o:get(1)
+    , 4);
+    try t.expectSemanticError(
+        \\ fn f(a:number) a
+        \\ f("s")
+    );
+}
+
 test "bare calls" {
     // is a one-argument call
     try t.topString(

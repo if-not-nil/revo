@@ -21,6 +21,20 @@ pub fn parseCstTypeExpr(tokens: []const Token, pos: *usize, alloc: std.mem.Alloc
     return parseCstTypeExprFromStream(&cursor, alloc);
 }
 
+pub const ColonType = struct { colon_tok: Token, type: *cst.CstType };
+
+/// a name's `: T`, also `:T` that lexed as one atom; null when neither is next
+pub fn parseCstColonType(tokens: []const Token, pos: *usize, alloc: std.mem.Allocator) !?ColonType {
+    var cursor = SliceCursor{ .tokens = tokens, .pos = pos };
+    return parseCstColonTypeFromStream(&cursor, alloc);
+}
+
+pub fn parseCstColonTypeFromStream(stream: anytype, alloc: std.mem.Allocator) !?ColonType {
+    var p = StreamParser(@TypeOf(stream)){ .stream = stream, .alloc = alloc };
+    if (!p.check(.colon) and !p.huggedTypeAt(0)) return null;
+    return try p.parseColonType();
+}
+
 /// slice-backed pull source for pre-lexed token arrays
 const SliceCursor = struct {
     tokens: []const Token,
@@ -94,7 +108,10 @@ fn StreamParser(comptime S: type) type {
 
         fn parseExpr(self: *@This()) anyerror!*cst.CstType {
             const is_bar = self.nl_before() and self.match(.bar);
-            const first = try self.parseAtom();
+            return self.parseExprFrom(is_bar, try self.parseAtom());
+        }
+
+        fn parseExprFrom(self: *@This(), is_bar: bool, first: *cst.CstType) anyerror!*cst.CstType {
             if (!is_bar and !self.check(.bar)) {
                 if (self.match(.slash)) {
                     const slash_tok = self.stream.prevToken();
@@ -133,60 +150,95 @@ fn StreamParser(comptime S: type) type {
             return node;
         }
 
+        /// `start` is the already-consumed name of a named type
+        fn parseNamed(self: *@This(), start: Token) !*cst.CstType {
+            const text = start.text;
+            if (std.mem.endsWith(u8, text, "?")) {
+                const inner = try cst.allocType(self.alloc, start.span(), .{ .named = .{ .tok = start } });
+                return cst.allocType(self.alloc, start.span(), .{ .optional = .{ .inner = inner } });
+            }
+            if (self.match(.lt)) {
+                const lt_tok = self.stream.prevToken();
+                var args = try std.ArrayList(*cst.CstType).initCapacity(self.alloc, 4);
+
+                errdefer args.deinit(self.alloc);
+                var commas = try std.ArrayList(Token).initCapacity(self.alloc, 4);
+
+                errdefer commas.deinit(self.alloc);
+                try args.append(self.alloc, try self.parseExpr());
+
+                while (self.match(.comma)) {
+                    try commas.append(self.alloc, self.stream.prevToken());
+                    try args.append(self.alloc, try self.parseExpr());
+                }
+
+                const gt_tok = try self.expect(.gt);
+                return cst.allocType(self.alloc, self.prevSpan(start), .{
+                    .parameterized = .{
+                        .name_tok = start,
+                        .lt_tok = lt_tok,
+                        .args = try args.toOwnedSlice(self.alloc),
+                        .commas = try commas.toOwnedSlice(self.alloc),
+                        .gt_tok = gt_tok,
+                    },
+                });
+            }
+
+            if (self.match(.dot)) {
+                const dot_tok = self.stream.prevToken();
+                const name_tok = try self.expect(.ident);
+
+                if (std.mem.endsWith(u8, name_tok.text, "?")) {
+                    return cst.allocType(self.alloc, self.prevSpan(start), .{
+                        .qualified_optional = .{ .mod_tok = start, .dot_tok = dot_tok, .name_tok = name_tok },
+                    });
+                }
+
+                return cst.allocType(self.alloc, self.prevSpan(start), .{
+                    .qualified = .{ .mod_tok = start, .dot_tok = dot_tok, .name_tok = name_tok },
+                });
+            }
+
+            return cst.allocType(self.alloc, start.span(), .{ .named = .{ .tok = start } });
+        }
+
+        /// `name:T` lexes `:T` as one atom (it is method syntax in expressions),
+        /// so a type position takes a hugging atom that spells a type name as `: T`
+        fn huggedTypeAt(self: *@This(), ahead: usize) bool {
+            const t = self.stream.peekAt(ahead);
+            if (t.type != .atom or t.space_before or t.text.len < 2 or !Lexer.isIdentStart(t.text[1])) return false;
+            const kind = TokenType.of_string.get(t.text[1..]) orelse .ident;
+            return kind == .ident or kind == .kw_type;
+        }
+
+        /// `: T`, or `:T` split back into its `:` and the name
+        fn parseColonType(self: *@This()) !ColonType {
+            if (self.match(.colon)) return .{ .colon_tok = self.stream.prevToken(), .type = try self.parseExpr() };
+            if (!self.huggedTypeAt(0)) return error.UnexpectedToken;
+            const atom = self.advance();
+
+            var colon_tok = atom;
+            colon_tok.type = .colon;
+            colon_tok.text = atom.text[0..1];
+            colon_tok.end = atom.start + 1;
+
+            var name_tok = atom;
+            name_tok.type = TokenType.of_string.get(atom.text[1..]) orelse .ident;
+            name_tok.text = atom.text[1..];
+            name_tok.start = atom.start + 1;
+            name_tok.column = atom.column + 1;
+            name_tok.space_before = false;
+            name_tok.nl_before = false;
+            name_tok.newlines_before = 0;
+            name_tok.trivia_len = 0;
+
+            return .{ .colon_tok = colon_tok, .type = try self.parseExprFrom(false, try self.parseNamed(name_tok)) };
+        }
+
         fn parseAtom(self: *@This()) !*cst.CstType {
             const tok = self.peek();
             switch (tok.type) {
-                .ident, .kw_type => {
-                    const start = self.advance();
-                    const text = start.text;
-                    if (std.mem.endsWith(u8, text, "?")) {
-                        const inner = try cst.allocType(self.alloc, start.span(), .{ .named = .{ .tok = start } });
-                        return cst.allocType(self.alloc, start.span(), .{ .optional = .{ .inner = inner } });
-                    }
-                    if (self.match(.lt)) {
-                        const lt_tok = self.stream.prevToken();
-                        var args = try std.ArrayList(*cst.CstType).initCapacity(self.alloc, 4);
-
-                        errdefer args.deinit(self.alloc);
-                        var commas = try std.ArrayList(Token).initCapacity(self.alloc, 4);
-
-                        errdefer commas.deinit(self.alloc);
-                        try args.append(self.alloc, try self.parseExpr());
-
-                        while (self.match(.comma)) {
-                            try commas.append(self.alloc, self.stream.prevToken());
-                            try args.append(self.alloc, try self.parseExpr());
-                        }
-
-                        const gt_tok = try self.expect(.gt);
-                        return cst.allocType(self.alloc, self.prevSpan(start), .{
-                            .parameterized = .{
-                                .name_tok = start,
-                                .lt_tok = lt_tok,
-                                .args = try args.toOwnedSlice(self.alloc),
-                                .commas = try commas.toOwnedSlice(self.alloc),
-                                .gt_tok = gt_tok,
-                            },
-                        });
-                    }
-
-                    if (self.match(.dot)) {
-                        const dot_tok = self.stream.prevToken();
-                        const name_tok = try self.expect(.ident);
-
-                        if (std.mem.endsWith(u8, name_tok.text, "?")) {
-                            return cst.allocType(self.alloc, self.prevSpan(start), .{
-                                .qualified_optional = .{ .mod_tok = start, .dot_tok = dot_tok, .name_tok = name_tok },
-                            });
-                        }
-
-                        return cst.allocType(self.alloc, self.prevSpan(start), .{
-                            .qualified = .{ .mod_tok = start, .dot_tok = dot_tok, .name_tok = name_tok },
-                        });
-                    }
-
-                    return cst.allocType(self.alloc, tok.span(), .{ .named = .{ .tok = start } });
-                },
+                .ident, .kw_type => return self.parseNamed(self.advance()),
                 .atom => {
                     const t = self.advance();
                     return cst.allocType(self.alloc, t.span(), .{ .atom = .{ .tok = t } });
@@ -280,34 +332,34 @@ fn StreamParser(comptime S: type) type {
 
                         const cur = self.peek();
                         const is_named = (cur.type == .ident or std.mem.startsWith(u8, @tagName(cur.type), "kw_")) and
-                            self.peekTypeAt(1) == .colon;
+                            (self.peekTypeAt(1) == .colon or self.huggedTypeAt(1));
 
                         const after_huh = self.peekTypeAt(1);
                         const is_optional = cur.type == .huh and
                             (after_huh == .ident or std.mem.startsWith(u8, @tagName(after_huh), "kw_")) and
-                            self.peekTypeAt(2) == .colon;
+                            (self.peekTypeAt(2) == .colon or self.huggedTypeAt(2));
 
                         if (is_optional) {
                             const qmark_tok = self.advance();
                             const name_tok = self.advance();
-                            const colon_tok = try self.expect(.colon);
+                            const ct = try self.parseColonType();
 
                             try fields.append(self.alloc, .{
                                 .doc_tok = field_doc,
                                 .qmark_tok = qmark_tok,
                                 .name_tok = name_tok,
-                                .colon_tok = colon_tok,
-                                .type = try self.parseExpr(),
+                                .colon_tok = ct.colon_tok,
+                                .type = ct.type,
                             });
                         } else if (is_named) {
                             const name_tok = self.advance();
-                            const colon_tok = try self.expect(.colon);
+                            const ct = try self.parseColonType();
 
                             try fields.append(self.alloc, .{
                                 .doc_tok = field_doc,
                                 .name_tok = name_tok,
-                                .colon_tok = colon_tok,
-                                .type = try self.parseExpr(),
+                                .colon_tok = ct.colon_tok,
+                                .type = ct.type,
                             });
                         } else {
                             try fields.append(self.alloc, .{
@@ -351,9 +403,10 @@ fn StreamParser(comptime S: type) type {
                     return error.UnexpectedToken;
                 param.name_tok = self.advance();
 
-                if (self.match(.colon)) {
-                    param.colon_tok = self.stream.prevToken();
-                    param.type = try self.parseExpr();
+                if (self.check(.colon) or self.huggedTypeAt(0)) {
+                    const ct = try self.parseColonType();
+                    param.colon_tok = ct.colon_tok;
+                    param.type = ct.type;
                 }
 
                 if (self.match(.dotdot)) {
@@ -564,5 +617,31 @@ test "type serde roundtrips" {
         const te = try parseCstTypeExpr(tokens, &pos, alloc);
         const ti = try types.evalBare(alloc, te);
         try std.testing.expectEqualStrings(c, try formatTypeOpts(alloc, ti, .{}));
+    }
+}
+
+test "a name hugging its type reads as `name: T`" {
+    // `:number` lexes as an atom, a type position splits it back
+    const cases = [_][2][]const u8{
+        .{ "{?timeout:number}", "{?timeout: number}" },
+        .{ "{timeout:number?, b:table<string, number> | :nil}", "{timeout: number?, b: table<string, number> | :nil}" },
+        .{ "fn(a:number, ?b:string) -> :nil", "fn(a: number, ?b: string) -> :nil" },
+        // a real atom type still needs its own colon
+        .{ "{mode::tcp}", "{mode: :tcp}" },
+    };
+    for (cases) |c| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const alloc = arena.allocator();
+
+        var printed: [2][]const u8 = undefined;
+        for (c, &printed) |src, *out| {
+            const tokens = try Lexer.lexAt(alloc, src);
+            var pos: usize = 0;
+            const te = try parseCstTypeExpr(tokens, &pos, alloc);
+            try std.testing.expectEqual(tokens.len - 1, pos);
+            out.* = try formatTypeOpts(alloc, try types.evalBare(alloc, te), .{});
+        }
+        try std.testing.expectEqualStrings(printed[1], printed[0]);
     }
 }
