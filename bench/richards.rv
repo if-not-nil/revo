@@ -483,7 +483,7 @@ end
 for _ in 0..10 Scheduler.new():start()
 
 const start_time = os.clock()
-const n = argv[0] |> number orelse 50
+const n = (os.args()[1] orelse "50") |> number orelse 50
 for _ in 0..n Scheduler.new():start()
 const total_duration = os.clock() - start_time
 
