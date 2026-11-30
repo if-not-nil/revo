@@ -12,7 +12,7 @@ pub declare inspect = fn(value: any) -> any
 pub declare get_meta = fn(value: any) -> table | :undef
 
 #* sets metatable of value *#
-pub declare set_meta = fn(value: any, meta: table|:undef) -> any
+pub declare set_meta = fn(value: any, meta: table | :undef) -> any
 
 #* returns type of value as atom: nil, number, string, atom, function, table, opaque, resource *#
 pub declare typeof = fn(value: any) -> atom

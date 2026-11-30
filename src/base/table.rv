@@ -26,7 +26,7 @@ pub declare table = {
   #* sets value without metamethods *#
   rawset: fn(self: table, key: any, value: any) -> table,
   #* sets the metatable of the table, `:undef` clears it *#
-  set_meta: fn(self: table, meta: :undef|table) -> table,
+  set_meta: fn(self: table, meta: :undef | table) -> table,
   #* makes the table read-only. you probably won't need it, it's mostly for pub records *#
   freeze: fn<T>(self: T) -> T,
   #* returns metatable of value or :undef *#

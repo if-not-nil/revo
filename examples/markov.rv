@@ -35,7 +35,7 @@ const rng: Rng = {state = os.clock(), next = rng_next}
 fn pref(a: any, b: any) string.format("%v %v", a, b)
 
 
-fn one_of(what: any, from: table|string) -> bool do
+fn one_of(what: any, from: table | string) -> bool do
   for x in from
     if (x == what) return :true
   :false
