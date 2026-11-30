@@ -139,6 +139,51 @@ test "match table rest patterns" {
     try t.expectCompileError("let x = 1 {1, ..x}", .UnsupportedSyntax);
 }
 
+test "match table key patterns" {
+    // `key = pat`: literals compare, names bind, `_` ignores
+    const src =
+        \\ fn f(t) match t
+        \\ | {a = 5, y = y} => 5 + y
+        \\ | {x, kind = :pt} => x
+        \\ | {a = {b = n}} => n
+        \\ | {n = 1..5, _ = _} => 100
+        \\ | {z = :nil, w = 1} => 200
+        \\ | _ => 0
+    ;
+    try t.topNumber(src ++ "\nf({a = 5, y = 10})", 15);
+    // extra keys and an array part dont matter to a keys-only pattern
+    try t.topNumber(src ++ "\nf({1, a = 5, y = 1, q = 2})", 6);
+    try t.topNumber(src ++ "\nf({7, kind = :pt})", 7);
+    // positional entries keep their exact count
+    try t.topNumber(src ++ "\nf({7, 8, kind = :pt})", 0);
+    try t.topNumber(src ++ "\nf({a = {b = 3}})", 3);
+    try t.topNumber(src ++ "\nf({n = 2})", 100);
+    try t.topNumber(src ++ "\nf({n = 5})", 0);
+    // a missing key reads as nil
+    try t.topNumber(src ++ "\nf({w = 1})", 200);
+    try t.topNumber(src ++ "\nf({z = 1, w = 1})", 0);
+    try t.topNumber(src ++ "\nf(4)", 0);
+    try t.topNil(
+        \\ fn g(t) match t
+        \\ | {k = v} => v
+        \\ | _ => 1
+        \\ g({})
+    );
+    try t.topNumber(
+        \\ match {"s" = 1, 2 = 3}
+        \\ | {"s" = a, 2 = b} => a + b
+        \\ | _ => 0
+    , 4);
+    try t.expectNoWarning(
+        \\ fn h(t) match t
+        \\ | {a = 5} => 1
+        \\ | {a = 6} => 2
+        \\ | {x, a = 7} => x
+        \\ | _ => 3
+        \\ h({a = 6})
+    );
+}
+
 test "match range patterns" {
     // `lo..hi` matches like `for i in lo..hi`: lo inclusive, hi exclusive
     const src =

@@ -599,9 +599,10 @@ fn collectBindNames(alloc: std.mem.Allocator, pattern: *const Node, out: *std.Ar
             for (out.items) |have| if (std.mem.eql(u8, have, name)) return;
             try out.append(alloc, name);
         },
-        .table => |tbl| for (tbl.entries) |entry| {
-            if (entry != .bare) continue;
-            try collectBindNames(alloc, cst.patternRest(entry.bare.value) orelse entry.bare.value, out);
+        .table => |tbl| for (tbl.entries) |entry| switch (entry) {
+            .bare => |b| try collectBindNames(alloc, cst.patternRest(b.value) orelse b.value, out),
+            .keyed => |k| try collectBindNames(alloc, k.value, out),
+            .computed => {},
         },
         .ascribed => |a| try collectBindNames(alloc, a.expr, out),
         else => {},
@@ -622,6 +623,9 @@ pub fn bindMatchPattern(
             try bindMatchIdent(self, name);
         },
         .table => |tbl| {
+            for (tbl.entries) |entry| if (entry == .keyed) {
+                try bindMatchPattern(self, entry.keyed.value, try fetchPatternKey(self, subject, entry.keyed.key, "__bind_tmp"));
+            };
             var idx: usize = 0;
             for (tbl.entries) |entry| {
                 if (entry != .bare) continue;
@@ -710,20 +714,40 @@ pub fn compilePatternChecks(
             //  , hash entries don't matter; a trailing `..rest` makes it at-least
             var bare_count: usize = 0;
             var has_rest = false;
-            for (tbl.entries, 0..) |entry, i| if (entry == .bare) {
-                if (cst.patternRest(entry.bare.value)) |r| {
-                    if (i + 1 != tbl.entries.len) return self.fail(.UnsupportedSyntax, entry.bare.value, "`..rest` goes last in a table pattern");
+            var has_keys = false;
+            for (tbl.entries, 0..) |entry, i| switch (entry) {
+                .bare => |b| if (cst.patternRest(b.value)) |r| {
+                    if (i + 1 != tbl.entries.len) return self.fail(.UnsupportedSyntax, b.value, "`..rest` goes last in a table pattern");
                     if (r.kind != .ident) return self.fail(.UnsupportedSyntax, r, "`..` in a table pattern takes a name");
                     has_rest = true;
-                } else bare_count += 1;
+                } else {
+                    bare_count += 1;
+                },
+                .keyed => has_keys = true,
+                .computed => |c| return self.fail(.UnsupportedSyntax, c.key, "a pattern key is a name or a literal"),
             };
-            try self.emit(.load_builtin_global, try self.vm.internAtom("table"));
-            try self.emit(.table_get_atom, try self.vm.internAtom("alen"));
-            try emitStorageLoad(self, subject);
-            try self.emit(.call, 1);
-            try self.@"const"(Value.new.num(bare_count));
-            try self.emit(if (has_rest) .gte else .eq, 0);
-            try fail_jumps.append(self.alloc, try self.jump(.jump_if_false));
+            // a keys-only pattern doesnt care about the array part
+            if (bare_count > 0 or has_rest or !has_keys) {
+                try self.emit(.load_builtin_global, try self.vm.internAtom("table"));
+                try self.emit(.table_get_atom, try self.vm.internAtom("alen"));
+                try emitStorageLoad(self, subject);
+                try self.emit(.call, 1);
+                try self.@"const"(Value.new.num(bare_count));
+                try self.emit(if (has_rest) .gte else .eq, 0);
+                try fail_jumps.append(self.alloc, try self.jump(.jump_if_false));
+            }
+
+            // `key = pat` checks `subject.key` against `pat`
+            for (tbl.entries) |entry| if (entry == .keyed) {
+                const depth_before = self.active_registers;
+                const slot_before = self.slot_allocators.items[self.slot_allocators.items.len - 1];
+                const value = try fetchPatternKey(self, subject, entry.keyed.key, "__match_tmp");
+                const nested_fails = try compilePatternChecks(self, value, entry.keyed.value);
+                defer self.alloc.free(nested_fails);
+                try fail_jumps.appendSlice(self.alloc, nested_fails);
+                self.active_registers = depth_before;
+                self.slot_allocators.items[self.slot_allocators.items.len - 1] = slot_before;
+            };
 
             var idx: usize = 0;
             for (tbl.entries) |entry| {
@@ -781,6 +805,35 @@ pub fn compilePatternChecks(
         },
     }
     return fail_jumps.toOwnedSlice(self.alloc);
+}
+
+/// `subject.key` into a fresh local `name`; a missing key reads as nil
+fn fetchPatternKey(self: *Compiler, subject: VarStorage, key: *const Node, name: []const u8) !VarStorage {
+    try emitStorageLoad(self, subject);
+    const ku = cst.unwrapParen(key) orelse return self.fail(.UnsupportedSyntax, key, "a pattern key is a name or a literal");
+    switch (ku.kind) {
+        .ident => |n| try self.emit(.table_get_atom, try self.vm.internAtom(n.tok.text)),
+        .atom => |a| try self.emit(.table_get_atom, try self.vm.internAtom(cst.atomName(a.tok.text))),
+        .number, .string => {
+            try self.compile(ku, true);
+            try self.emit(.table_get, 0);
+        },
+        else => return self.fail(.UnsupportedSyntax, key, "a pattern key is a name or a literal"),
+    }
+    const slot = try locals.declareLocal(self, name, false);
+    locals.markLocalInitialized(self, slot);
+    try self.emit(.bind_local, slot);
+    locals.reserveLocalSlots(self);
+
+    const value: VarStorage = .{ .local = slot };
+    try emitStorageLoad(self, value);
+    try self.@"const"(Value.new.core(.undef));
+    try self.emit(.eq, 0);
+    const present = try self.jump(.jump_if_false);
+    try self.pushNil();
+    try self.emit(.bind_local, slot);
+    self.patchJump(present);
+    return value;
 }
 
 /// `typeof(x) == :name`
@@ -1116,9 +1169,9 @@ fn patternTypeInfo(self: *Compiler, pattern: *const Node) ?types_mod.TypeInfo {
 
             var idx: usize = 0;
             for (tbl.entries) |entry| {
-                if (entry != .bare) continue;
-                const item = entry.bare.value;
                 // no fixed shape to narrow to
+                if (entry != .bare) break :blk null;
+                const item = entry.bare.value;
                 if (cst.patternRest(item) != null) break :blk null;
                 var buf: [16]u8 = undefined;
                 const name = std.mem.print(&buf, "{d}", .{idx}) catch break :blk null;

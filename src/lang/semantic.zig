@@ -1780,10 +1780,11 @@ const SemanticChecker = struct {
                 }
             },
             .table => |tbl| {
-                for (tbl.entries) |entry| {
-                    if (entry != .bare) continue;
-                    _ = try self.declarePatternNamesSeen(cst.patternRest(entry.bare.value) orelse entry.bare.value, seen);
-                }
+                for (tbl.entries) |entry| switch (entry) {
+                    .bare => |b| _ = try self.declarePatternNamesSeen(cst.patternRest(b.value) orelse b.value, seen),
+                    .keyed => |k| _ = try self.declarePatternNamesSeen(k.value, seen),
+                    .computed => {},
+                };
             },
             .ascribed => |a| {
                 const inner_ti = types_mod.evalTypeExpr(self.aliasScope(), a.type) catch

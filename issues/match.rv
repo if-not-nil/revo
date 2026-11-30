@@ -3,8 +3,8 @@ match {1, 2}
 | 1, 2 => :one_thru_five
 # [x] table matching
 | {x, y} => x + y
-# [ ] match on keys (by value not pattern rn)
-| {a = 5, y = 10} => a + y
+# [x] match on keys
+| {a = 5, y = y} => 5 + y
 # [x] rest
 | {_, _, ..rest} => :tail
 # [x] range match
