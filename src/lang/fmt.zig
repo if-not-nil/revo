@@ -815,6 +815,12 @@ test "formatter" {
         \\for i in 0..2.. do break i end
         \\for i in 0.. 3
         \\
+        , .want =
+        \\for i in 0.. do break i end
+        \\for i in ..3 do break i end
+        \\for i in 0..2.. do break i end
+        \\for i in 0.. 3
+        \\
         },
         .{ .name = "a slice's `..` hugs both sides", .src =
         \\let xs = {1, 2, 3}
@@ -1975,8 +1981,8 @@ fn separator(prev2: ?Item, p: Item, c: Item, next: ?Item) []const u8 {
     if (oneOf(p.kind, &.{ .slash, .lt, .gt, .bar }) or
         oneOf(c.kind, &.{ .slash, .lt, .gt, .bar })) return gap;
 
-    // `{a, ..rest}`
-    if (c.kind == .dotdot and p.kind == .comma) return " ";
+    // `{a, ..rest}`, `for i in ..5`
+    if (c.kind == .dotdot and (p.kind == .comma or p.kind.isKeyword())) return " ";
     if (oneOf(c.kind, &.{ .comma, .semicolon, .rparen, .rbracket, .dot, .dotdot, .colon })) return "";
     if (p.kind == .dotdot) return if (p.in_slice) "" else gap;
     if (oneOf(p.kind, &.{ .lparen, .lbracket, .dot, .huh, .bang })) return "";
