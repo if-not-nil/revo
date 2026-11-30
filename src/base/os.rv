@@ -1,6 +1,6 @@
 #* the machine you're running *#
 pub declare os = {
-  #* the command line arguments after the script name, a new table every call *#
+  #* the command line arguments, starting with the script's path, a new table every call *#
   args: fn() -> table,
   #* returns current working directory path *#
   cwd: fn() -> string,
