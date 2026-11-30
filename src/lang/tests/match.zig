@@ -108,6 +108,24 @@ test "match table patterns fall through on shape mismatch" {
     , 3);
 }
 
+test "match range patterns" {
+    // `lo..hi` matches like `for i in lo..hi`: lo inclusive, hi exclusive
+    const src =
+        \\ fn f(x) match x
+        \\ | 1..5 => 1
+        \\ | 5..10 => 2
+        \\ | _ => 3
+    ;
+    try t.topNumber(src ++ "\nf(1)", 1);
+    try t.topNumber(src ++ "\nf(4.5)", 1);
+    try t.topNumber(src ++ "\nf(5)", 2);
+    try t.topNumber(src ++ "\nf(0)", 3);
+    try t.topNumber(src ++ "\nf(10)", 3);
+    try t.topNumber(src ++ "\nf(\"a\")", 3);
+    try t.topNumber(src ++ "\nf({1})", 3);
+    try t.expectCompileError("match 3 | 0..1..5 => 1 | _ => 0", .UnsupportedSyntax);
+}
+
 test "match table nested patterns" {
     try t.topNumber(
         \\ match {:a, {:b, 7}}

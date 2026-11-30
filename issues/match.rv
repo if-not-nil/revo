@@ -7,5 +7,5 @@ match {1, 2}
 | {a = 5, y = 10} => a + y
 # [ ] rest
 | {_, _, ..rest} => :tail
-# [ ] range match
+# [x] range match
 | 1..5 => :one_thru_five

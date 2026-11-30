@@ -744,6 +744,19 @@ pub fn compilePatternChecks(
                 idx += 1;
             }
         },
+        // `lo..hi` is a number in [lo, hi), same as `for i in lo..hi`
+        .range => |r| {
+            if (r.dot2_tok != null) return self.fail(.UnsupportedSyntax, expr, "a stepped range cant be a match pattern");
+            try fail_jumps.append(self.alloc, try jumpIfNotType(self, subject, "number"));
+            try emitStorageLoad(self, subject);
+            try self.compile(r.start, true);
+            try self.emit(.gte, 0);
+            try fail_jumps.append(self.alloc, try self.jump(.jump_if_false));
+            try emitStorageLoad(self, subject);
+            try self.compile(r.mid, true);
+            try self.emit(.lt, 0);
+            try fail_jumps.append(self.alloc, try self.jump(.jump_if_false));
+        },
         else => {
             // literal or expression
             //   ; evaluate & cmp
