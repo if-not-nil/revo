@@ -121,14 +121,14 @@ fn parse_num(s, i) do
 end
 
 fn parse_null(s, i)
-  if s:sub(i, 4) == "null" {:ok, {4, :nil}} else {:err, "expected 'null'"}
+  if (s:sub(i, 4) == "null") {:ok, {4, :nil}} else {:err, "expected 'null'"}
 
 fn parse_bool(s, i) do
-  if s:sub(i, 4) == "true"
+  if (s:sub(i, 4) == "true")
     {:ok, {4, :true}}
-  else if s:sub(i, 5) == "false"
+  else if (s:sub(i, 5) == "false")
     {:ok, {5, :false}}
-    else {:err, "expected boolean"}
+  else {:err, "expected boolean"}
 end
 
 fn ws(s, i) do
@@ -139,9 +139,9 @@ fn ws(s, i) do
 end
 
 parse_json('{ "a": 1 }')?
-  |> expect_eq({10, { "a" = 1 }})
+  |> expect_eq({10, {"a" = 1}})
 parse_json('[ 1, 2 ]')?
-  |> expect_eq({7, { 1, 2 }})
+  |> expect_eq({7, {1, 2}})
 
 loop parse_json(input()?)
      |> print("#{_:p}")

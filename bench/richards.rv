@@ -14,7 +14,7 @@ const DEVICE_B = 6
 # Tracing code has been commented out because Revo doesn't constant fold and DCE it yet
 # const TRACING = :false
 
-const RBObject = { class = :RBObject }
+const RBObject = {class = :RBObject}
 
 
 fn RBObject:append(packet, queue_head) do
@@ -35,18 +35,18 @@ fn RBObject:append(packet, queue_head) do
 end
 
 
-const DeviceTaskDataRecord = { class = :DeviceTaskDataRecord }
-set_meta(DeviceTaskDataRecord, { __index = RBObject })
+const DeviceTaskDataRecord = {class = :DeviceTaskDataRecord}
+set_meta(DeviceTaskDataRecord, {__index = RBObject})
 
 
 fn DeviceTaskDataRecord.new() do
-  const obj = { pending = NO_WORK }
-  set_meta(obj, { __index = DeviceTaskDataRecord })
+  const obj = {pending = NO_WORK}
+  set_meta(obj, {__index = DeviceTaskDataRecord})
 end
 
 
-const HandlerTaskDataRecord = { class = :HandlerTaskDataRecord }
-set_meta(HandlerTaskDataRecord, { __index = RBObject })
+const HandlerTaskDataRecord = {class = :HandlerTaskDataRecord}
+set_meta(HandlerTaskDataRecord, {__index = RBObject})
 
 
 fn HandlerTaskDataRecord.new() do
@@ -54,7 +54,7 @@ fn HandlerTaskDataRecord.new() do
     work_in = NO_WORK,
     device_in = NO_WORK
   }
-  set_meta(obj, { __index = HandlerTaskDataRecord })
+  set_meta(obj, {__index = HandlerTaskDataRecord})
 end
 
 
@@ -66,8 +66,8 @@ fn HandlerTaskDataRecord:work_in_add(packet)
   self.work_in = self:append(packet, self.work_in)
 
 
-const IdleTaskDataRecord = { class = :IdleTaskDataRecord }
-set_meta(IdleTaskDataRecord, { __index = RBObject })
+const IdleTaskDataRecord = {class = :IdleTaskDataRecord}
+set_meta(IdleTaskDataRecord, {__index = RBObject})
 
 
 fn IdleTaskDataRecord.new() do
@@ -75,12 +75,12 @@ fn IdleTaskDataRecord.new() do
     control = 1,
     count = 10000,
   }
-  set_meta(obj, { __index = IdleTaskDataRecord })
+  set_meta(obj, {__index = IdleTaskDataRecord})
 end
 
 
-const WorkerTaskDataRecord = { class = :WorkerTaskDataRecord }
-set_meta(WorkerTaskDataRecord, { __index = RBObject })
+const WorkerTaskDataRecord = {class = :WorkerTaskDataRecord}
+set_meta(WorkerTaskDataRecord, {__index = RBObject})
 
 
 fn WorkerTaskDataRecord.new() do
@@ -88,12 +88,12 @@ fn WorkerTaskDataRecord.new() do
     destination = HANDLER_A,
     count = 0
   }
-  set_meta(obj, { __index = WorkerTaskDataRecord })
+  set_meta(obj, {__index = WorkerTaskDataRecord})
 end
 
 
-const Packet = { class = :Packet }
-set_meta(Packet, { __index = RBObject })
+const Packet = {class = :Packet}
+set_meta(Packet, {__index = RBObject})
 
 
 fn Packet.new(link, identity, kind) do
@@ -102,14 +102,14 @@ fn Packet.new(link, identity, kind) do
     kind = kind,
     identity = identity,
     datum = 1,
-    data = { 0, 0, 0, 0 }
+    data = {0, 0, 0, 0}
   }
-  set_meta(obj, { __index = Packet })
+  set_meta(obj, {__index = Packet})
 end
 
 
-const TaskState = { class = :TaskState }
-set_meta(TaskState, { __index = RBObject })
+const TaskState = {class = :TaskState}
+set_meta(TaskState, {__index = RBObject})
 
 
 fn TaskState.new() do
@@ -118,7 +118,7 @@ fn TaskState.new() do
     task_waiting = :false,
     packt_pending = :false
   }
-  set_meta(obj, { __index = TaskState })
+  set_meta(obj, {__index = TaskState})
 end
 
 
@@ -186,8 +186,8 @@ fn TaskState.create_waiting_with_packet()
   TaskState.new():waiting_with_packet()
 
 
-const TaskControlBlock = { class = :TaskControlBlock }
-set_meta(TaskControlBlock, { __index = TaskState })
+const TaskControlBlock = {class = :TaskControlBlock}
+set_meta(TaskControlBlock, {__index = TaskState})
 
 
 fn TaskControlBlock.new
@@ -206,7 +206,7 @@ do
 
     func = func,
   }
-  set_meta(obj, { __index = TaskControlBlock })
+  set_meta(obj, {__index = TaskControlBlock})
 end
 
 
@@ -238,8 +238,8 @@ fn TaskControlBlock:run_task() do
 end
 
 
-const Scheduler = { class = :Scheduler }
-set_meta(Scheduler, { __index = RBObject })
+const Scheduler = {class = :Scheduler}
+set_meta(Scheduler, {__index = RBObject})
 
 const DEVICE_PACKET_KIND = 0
 const WORK_PACKET_KIND = 1
@@ -256,12 +256,12 @@ fn Scheduler.new() do
     task_list = NO_TASK,
     current_task = NO_TASK,
     current_task_identity = 0,
-    task_table = { NO_TASK, NO_TASK, NO_TASK, NO_TASK, NO_TASK, NO_TASK },
+    task_table = {NO_TASK, NO_TASK, NO_TASK, NO_TASK, NO_TASK, NO_TASK},
 
     queue_count = 0,
     hold_count = 0
   }
-  set_meta(obj, { __index = Scheduler })
+  set_meta(obj, {__index = Scheduler})
 end
 
 

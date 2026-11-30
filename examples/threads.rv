@@ -43,7 +43,7 @@ jobs:push(spawn worker("bob"))
 jobs:push(spawn worker("carol"))
 jobs:push(spawn worker("dave"))
 
-for i in..(revo.info().threads - 4)
+for i in ..(revo.info().threads - 4)
   jobs:push(spawn worker("#{i}"))
 
 for job in jobs do
