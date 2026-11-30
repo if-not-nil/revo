@@ -411,6 +411,12 @@ pub const Table = struct {
         self.hash.deinit(alloc);
     }
 
+    /// drops every entry but the metatable and the frozen flag remain
+    pub fn clear(self: *Table, alloc: std.mem.Allocator) void {
+        self.array.clearRetainingCapacity();
+        self.hash.deinit(alloc);
+    }
+
     /// array part with a few inline slots
     ///
     /// : small tables never touch the heap for sequential integer keys

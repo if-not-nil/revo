@@ -209,6 +209,31 @@ pub const Impl = struct {
         return .data(Value.new.table(@backingInt(self)));
     }
 
+    pub fn @"frozen?"(vm: *VM, self: Args.table) !HostResult {
+        const t = try vm.tables.get(@backingInt(self));
+        return ._bool(t.frozen);
+    }
+
+    pub fn clear(vm: *VM, self: Args.table) !HostResult {
+        const t = try vm.tables.get(@backingInt(self));
+        if (t.frozen) return .other("pub records are read-only");
+
+        t.clear(vm.runtime.alloc);
+        return .data(Value.new.table(@backingInt(self)));
+    }
+
+    pub fn @"ok?"(vm: *VM, self: Args.table) !HostResult {
+        const parts = vm.resultParts(Value.new.table(@backingInt(self))) orelse return ._bool(false);
+        const atom = parts.tag.asAtom() orelse return ._bool(false);
+        return ._bool(atom == revo.CoreAtoms.atomId(.ok));
+    }
+
+    pub fn @"err?"(vm: *VM, self: Args.table) !HostResult {
+        const parts = vm.resultParts(Value.new.table(@backingInt(self))) orelse return ._bool(false);
+        const atom = parts.tag.asAtom() orelse return ._bool(false);
+        return ._bool(atom == revo.CoreAtoms.atomId(.err));
+    }
+
     pub fn alen(vm: *VM, self: Args.table) !HostResult {
         const table = try vm.tables.get(@backingInt(self));
         return .data(Value.new.num(table.array.items.len));
@@ -360,6 +385,19 @@ test "table key with default" {
     try testing.topNumber("{a = 1}:key(:b) orelse 42", 42);
     try testing.topAtom("{a = 1}:key(:b)", "undef");
     try testing.topNumber("{10, 20}:at(1) orelse 0", 20);
+}
+
+test "table frozen? clear ok? err?" {
+    try testing.topFalse("{1}:frozen?()");
+    try testing.topTrue("{1}:freeze():frozen?()");
+    try testing.topNumber("{1, 2, a = 3}:clear():len()", 0);
+    try testing.topNumber("const t = {1, 2}\nt:clear()\nt:len()", 0);
+    try testing.topTrue("{:ok, 1}:ok?()");
+    try testing.topFalse("{:err, 1}:ok?()");
+    try testing.topTrue("{:err, 1}:err?()");
+    try testing.topFalse("{:ok, 1}:err?()");
+    try testing.topFalse("{1, 2}:ok?()");
+    try testing.topFalse("{}:err?()");
 }
 
 test "table empty?" {

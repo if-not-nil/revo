@@ -29,6 +29,14 @@ pub declare table = {
   set_meta: fn(self: table, meta: :undef|table) -> table,
   #* makes the table read-only. you probably won't need it, it's mostly for pub records *#
   freeze: fn<T>(self: T) -> T,
+  #* whether the table is frozen (see `freeze`) *#
+  frozen?: fn(self: {}) -> bool,
+  #* removes every entry in-place and keeps the metatable and frozen-ness *#
+  clear: fn<T>(self: T) -> T,
+  #* whether the table is an `{:ok, v}` result *#
+  ok?: fn(self: table) -> bool,
+  #* whether the table is an `{:err, e}` result *#
+  err?: fn(self: table) -> bool,
   #* returns metatable of value or :undef *#
   get_meta: fn(self: table) -> table | :undef,
   #* unwraps result, panics if not :ok *#
