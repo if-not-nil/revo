@@ -178,7 +178,7 @@ fn runMain(init: std.process.Init) !void {
     if (config.mode == .doc) {
         var vm = try initVM(init, init.gpa, config.argv, config.threads);
         defer vm.deinit();
-        return try docgen.Cli.run(init, init.gpa, arena, config.script_path, config.doc_format == .html, config.force_splice, &vm);
+        return try docgen.Cli.run(init, init.gpa, arena, config.script_path, if (config.argv.len > 1) config.argv[1..] else &.{}, config.doc_format == .html, config.force_splice, &vm);
     }
     if (config.mode == .format) {
         return try formatPaths(init, init.gpa, arena, config.argv, config.check, config.diff, config.lines);

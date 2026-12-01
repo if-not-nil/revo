@@ -13,7 +13,7 @@ const Proc = struct {
     waited: bool = false,
 };
 
-pub const impls: []const specs.Impl = if (!revo.default_caps.io) &.{} else &.{
+pub const impls: []const specs.Impl = if (!revo.default_caps.host_os) &.{} else &.{
     .{ .name = "start", .f = host.define(&.{.table}, start) },
     .{ .name = "wait", .f = host.define(&.{.resource}, wait) },
     .{ .name = "pid", .f = host.define(&.{.resource}, pid) },

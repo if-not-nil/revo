@@ -238,7 +238,7 @@ fn dropDisabledModules(alloc: std.mem.Allocator, specs: []FnSpec) ![]FnSpec {
                 (std.mem.eql(u8, s.head.module.?, "http") and !http_on) or
                 (std.mem.eql(u8, s.head.module.?, "file") and !fs_on) or
                 (std.mem.eql(u8, s.head.module.?, "glob") and !fs_on) or
-                (std.mem.eql(u8, s.head.module.?, "proc") and !fs_on) or
+                (std.mem.eql(u8, s.head.module.?, "proc") and !revo.default_caps.host_os) or
                 (std.mem.eql(u8, s.head.module.?, "os") and !fs_on and os_fs_fns.has(s.name)) or
                 (std.mem.eql(u8, s.head.module.?, "net") and !net_on));
         if (disabled) {
@@ -564,6 +564,7 @@ pub fn collectSpecs(alloc: std.mem.Allocator, node: *const cst.CstNode, iface: b
                 const bdoc = cst.trimmedDocText(item.doc_tok);
                 if (iface) continue;
                 if (bdoc == null) continue;
+                if (!d.pub_) continue;
                 const bt = cst.unwrapParen(b.target) orelse continue;
                 if (bt.kind != .ident) continue;
                 const bv = cst.unwrapParen(b.value) orelse continue;

@@ -607,6 +607,7 @@ pub const Cli = struct {
         gpa: std.mem.Allocator,
         arena: std.mem.Allocator,
         path: ?[]const u8,
+        more_paths: []const []const u8,
         html: bool,
         force_splice: bool,
         /// resolves a file's imports, so its deps get documented too
@@ -621,13 +622,15 @@ pub const Cli = struct {
         defer flat.deinit(arena);
         var module_doc: []const u8 = "";
 
-        if (path) |p| {
-            if (isDir(init, p)) {
-                try collectAll(init, gpa, arena, p, &owned, &flat);
-            } else {
-                module_doc = try addDocsFromPath(init, gpa, arena, p, &owned, &flat);
-                try addDocsFromImports(init, gpa, arena, vm, p, &owned, &flat);
-            }
+        if (path) |first| {
+            for ([_][]const []const u8{ &.{first}, more_paths }) |group| for (group) |p| {
+                if (isDir(init, p)) {
+                    try collectAll(init, gpa, arena, p, &owned, &flat);
+                } else {
+                    module_doc = try addDocsFromPath(init, gpa, arena, p, &owned, &flat);
+                    try addDocsFromImports(init, gpa, arena, vm, p, &owned, &flat);
+                }
+            };
         } else if (splice or stdin_tty) {
             try collectAll(init, gpa, arena, ".", &owned, &flat);
         } else {
@@ -673,6 +676,16 @@ pub const Cli = struct {
             if (mod_doc.len > 0) {
                 for (owned.items[prev..]) |file_specs| {
                     for (file_specs) |*spec| spec.module_doc = mod_doc;
+                }
+            }
+
+            const stem = std.Io.Dir.path.stem(f);
+            if (!std.mem.eql(u8, stem, "top")) {
+                for (owned.items[prev..]) |file_specs| {
+                    for (file_specs) |*spec| {
+                        if (spec.head.kind != .global) continue;
+                        spec.head = .{ .kind = .namespaced, .module = try gpa.dupe(u8, stem) };
+                    }
                 }
             }
         }

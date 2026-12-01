@@ -430,14 +430,13 @@ pub fn dload(args: []const Value, vm: *VM) !HostResult {
             try vm.putField(t_id, host_fn.name, Value.new.function(fn_id));
         }
         return .data(Value.new.table(t_id));
-    } else |err| switch (err) {
-        error.NoBindings => {},
-        else => return HostResult.errImportFailed(@errorName(err)),
+    } else |err| {
+        if (!std.mem.eql(u8, @errorName(err), "NoBindings")) return HostResult.errImportFailed(@errorName(err));
     }
 
-    const mods = revo.ffi.loadC(vm, path) catch |err| switch (err) {
-        error.NoBindings => return HostResult.errImportFailed("dll has no revo_native_bindings_ex or revo_bindings export"),
-        else => return HostResult.errImportFailed(@errorName(err)),
+    const mods = revo.ffi.loadC(vm, path) catch |err| {
+        if (std.mem.eql(u8, @errorName(err), "NoBindings")) return HostResult.errImportFailed("dll has no revo_native_bindings_ex or revo_bindings export");
+        return HostResult.errImportFailed(@errorName(err));
     };
     defer vm.runtime.alloc.free(mods);
 
