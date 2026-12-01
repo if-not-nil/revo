@@ -1,16 +1,18 @@
-#*
-  pseudo-random numbers
-  `rng(?seed)` makes a generator with its own state
-*#
+#* pseudo-random numbers *#
 pub declare rng = {
-  #* makes an generator seeded from the clock unless you pass a seed *#
+  #* a generator (seed defaults to the clock) *#
   __call: fn(?seed: number) -> resource,
-  #* a random integer in [0, a], or in [a, b] when you pass both *#
+  #*
+    a random integer in [0, a], or in [a, b] when you pass both
+    - `a` and `b` can come in either order
+  *#
   int: fn(self: resource, a: number, ?b: number) -> number,
   #* a random float in [0, 1) *#
   float: fn(self: resource) -> number,
-  #* a random element from the array part of a table, or :nil when it's empty *#
+  #* a random element from the array part of a table *#
   pick: fn<T>(self: resource, from: table<T>) -> T | :nil,
-  #* frees the generator *#
+  #* shuffle the array part of a table in place *#
+  shuffle: fn<T>(self: resource, from: table<T>) -> table<T>,
+  #* free the generator *#
   __gc: fn(self: resource) -> :ok,
 }

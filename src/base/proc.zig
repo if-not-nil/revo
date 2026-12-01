@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 
 const revo = @import("../root.zig");
 const Value = revo.Value;
@@ -15,6 +16,8 @@ const Proc = struct {
 pub const impls: []const specs.Impl = if (!revo.default_caps.io) &.{} else &.{
     .{ .name = "start", .f = host.define(&.{.table}, start) },
     .{ .name = "wait", .f = host.define(&.{.resource}, wait) },
+    .{ .name = "pid", .f = host.define(&.{.resource}, pid) },
+    .{ .name = "kill", .f = host.defineVariadic(&.{.resource}, kill) },
     .{ .name = "__gc", .f = host.define(&.{.resource}, gc) },
 };
 
@@ -81,6 +84,47 @@ fn wait(args: []const Value, vm: *VM) !host.HostResult {
     return host.HostResult.Ok(vm, Value.new.table(id));
 }
 
+fn pid(args: []const Value, vm: *VM) !host.HostResult {
+    const p = procOf(args, vm) orelse return .errType(0, "proc", root.typeof(args[0], vm));
+    const id = p.child.id orelse return host.HostResult.Err(vm, "NotRunning");
+    if (builtin.os.tag == .windows) return host.HostResult.Err(vm, "NotSupported");
+    return .data(Value.new.num(@as(f64, @floatFromInt(id))));
+}
+
+const signals = [_]struct { name: []const u8, sig: std.posix.SIG }{
+    .{ .name = "term", .sig = .TERM },
+    .{ .name = "kill", .sig = .KILL },
+    .{ .name = "int", .sig = .INT },
+    .{ .name = "hup", .sig = .HUP },
+    .{ .name = "quit", .sig = .QUIT },
+    .{ .name = "usr1", .sig = .USR1 },
+    .{ .name = "usr2", .sig = .USR2 },
+};
+
+fn kill(args: []const Value, vm: *VM) !host.HostResult {
+    if (args.len > 2) return .errArity(args.len - 1, 1);
+    const p = procOf(args, vm) orelse return .errType(0, "proc", root.typeof(args[0], vm));
+    if (builtin.os.tag == .windows) return host.HostResult.Err(vm, "NotSupported");
+
+    var sig: std.posix.SIG = .TERM;
+    if (args.len == 2) {
+        if (args[1].asAtom()) |given| {
+            sig = for (signals) |s| {
+                if (given == try vm.internAtom(s.name)) break s.sig;
+            } else return host.HostResult.Err(vm, "UnknownSignal");
+        } else if (args[1].asNumOpt()) |n| {
+            const num = host.numToInt(u8, n) orelse return host.HostResult.Err(vm, "UnknownSignal");
+            if (num == 0 or num > 64) return host.HostResult.Err(vm, "UnknownSignal");
+            sig = @enumFromInt(num);
+        } else return .errType(1, "atom or number", root.typeof(args[1], vm));
+    }
+
+    const id = p.child.id orelse return host.HostResult.Err(vm, "NotRunning");
+    if (p.waited) return host.HostResult.Err(vm, "NotRunning");
+    std.posix.kill(id, sig) catch |err| return host.HostResult.Err(vm, @errorName(err));
+    return host.HostResult.Ok(vm, Value.new.core(.ok));
+}
+
 /// reads the cell directly, since at vm teardown the module lookup is already gone
 fn gc(args: []const Value, vm: *VM) !host.HostResult {
     const cell = vm.resources.get(args[0].asResource().?) catch return .data(Value.new.core(.ok));
@@ -103,6 +147,34 @@ test "proc runs a command and collects its output" {
     try testing.topString(
         \\ proc.start({"sh", "-c", "echo oops 1>&2"})?:wait()?.err
     , "oops\n");
+}
+
+test "proc pid and kill" {
+    const testing = revo.lang.test_helpers;
+    try testing.topTrue(
+        \\ const p = proc.start({"sleep", "30"})?
+        \\ const id = p:pid()
+        \\ p:kill()?
+        \\ const e = p:wait()?
+        \\ id > 0 and e.code < 0
+    );
+    try testing.topNumber(
+        \\ const p = proc.start({"sleep", "30"})?
+        \\ p:kill(:kill)?
+        \\ p:wait()?.code
+    , -9);
+    try testing.topAtom(
+        \\ const p = proc.start({"sleep", "30"})?
+        \\ const out = match p:kill(:nope) | {:err, e} => e | _ => :ok
+        \\ p:kill(:kill)?
+        \\ p:wait()?
+        \\ out
+    , "UnknownSignal");
+    try testing.topNumber(
+        \\ const p = proc.start({"sleep", "30"})?
+        \\ p:kill(9)?
+        \\ p:wait()?.code
+    , -9);
 }
 
 test "proc wait twice is an error" {

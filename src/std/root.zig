@@ -11,7 +11,6 @@ pub export const revo_std_compress = extension.bindingsFor(@import("compress.zig
 pub export const revo_std_re = extension.bindingsFor(@import("re.zig").Impl);
 pub export const revo_std_csv = extension.bindingsFor(@import("csv.zig").Impl);
 pub export const revo_std_uri = extension.bindingsFor(@import("uri.zig").Impl);
-pub export const revo_std_datetime = extension.bindingsFor(@import("datetime.zig").Impl);
 pub export const revo_std_argparse = extension.bindingsFor(@import("argparse.zig").Impl);
 pub export const revo_std_stats = extension.bindingsFor(@import("stats.zig").Impl);
 pub export const revo_std_dataframe = extension.bindingsFor(@import("dataframe.zig").Impl);
@@ -22,7 +21,6 @@ test {
     _ = @import("csv.zig");
     _ = @import("re.zig");
     _ = @import("uri.zig");
-    _ = @import("datetime.zig");
     _ = @import("argparse.zig");
     _ = @import("stats.zig");
     _ = @import("dataframe.zig");

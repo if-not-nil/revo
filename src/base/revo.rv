@@ -1,41 +1,32 @@
 #* the revo metaprogramming lib *#
 pub declare revo = {
   #*
-  structured diagnostic returned in `{:err, ...}` by functions that run revo code
-
   ```
   match revo.eval("let x: number = 'hi'") | {:ok, v} => v | {:err, e} => e.message
   ```
   *#
   EvalError: {
-    #* first error line, never empty *#
     message: string,
-    #* :parse | :expand | :semantic | :compile | :runtime | :io | :lex *#
-    phase: atom,
-    #* kebab-case problem slug like "type-mismatch", :nil when none *#
+    phase: :lex | :parse | :semantic | :compile | :runtime | :io,
+    #* kebab-case problem slug like "type-mismatch" *#
     code: string | :nil,
-    #* primary span position, :nil when the error has no span *#
     line: number | :nil,
-    #* primary span position, :nil when the error has no span *#
     column: number | :nil,
-    #* module name or path the error came from, :nil when unknown *#
+    #* module name or path the error came from *#
     source: string | :nil,
-    #* full multi-line report as the cli would print it (no colors) *#
+    #* the full report as the cli would print it (without colors) *#
     rendered: string,
-    #* runtime only: RunErrorKind tag like "DivisionByZero", else :nil *#
+    #* runtime only, like "DivisionByZero" *#
     kind: string | :nil,
-    #* runtime stack frames as {function, source, line, column}, empty when none *#
-    trace: table,
+    trace: table<{function: string, source: string | :nil, line: number | :nil, column: number | :nil}>,
   },
   #*
-  evaluates it as a module, gives you back its return value
+  run the code as a module
   you can treat it as a function's body
-  static and runtime failures come back as {:err, revo.EvalError}
   *#
   eval: fn(code: string) -> !any/revo.EvalError,
   #*
   dynamic `import`!
-  loads the module at `path` and gives you back its value
   the path is data, so it resolves from the cwd
 
   `name:x` collections work
@@ -43,21 +34,37 @@ pub declare revo = {
   *#
   load: fn(path: string, opts: table?) -> !any/revo.EvalError,
   #*
-  opens a dll and gives you back its functions in a table
+  open a dll as a table of its functions
   `./x` and `../x` resolve from the calling file, anything else goes to the os
 
   you're meant to type it with a binding
-  ```revo
+  ```
   const lib: {add: fn(number, number) -> number} = revo.dload("./lib.so")
   ```
   *#
   dload: fn(path: string) -> table,
   #*
-  builds it as a module, gives you back its bytecode in a string
-  the string is only useful for writing to a file or executing
-  build failures come back as {:err, revo.EvalError}
+  build the code as a module into bytecode
+  the bytecode is only useful for writing to a file or executing
   *#
   compile: fn(code: string) -> !string/revo.EvalError,
+  #* check the code the way `revo check` does (doesn't run it) *#
+  check: fn(code: string) -> !table<revo.EvalError>/revo.EvalError,
+  #* format the code the way `revo fmt` does *#
+  format: fn(code: string) -> !string,
+  #* the bytecode `revo dis` would show for the code *#
+  disassemble: fn(code: string) -> !string/revo.EvalError,
+  #* the doc comments in the code, the way `revo doc` prints them *#
+  doc: fn(code: string) -> !string,
+  #*
+  the modules the file at `path` imports, directly or not
+  resolved to real paths, with the dependencies first
+  *#
+  deps: fn(path: string) -> !table<string>,
+  #* where you are, innermost call first *#
+  stack: fn() -> table<{file: string | :nil, line: number | :nil, fn: string}>,
+  #* run the garbage collector now *#
+  gc: fn() -> :ok,
 
   LexToken: {
     type: string,
@@ -68,14 +75,11 @@ pub declare revo = {
     start: number,
     end: number,
   },
-  #* lex source into an array of revo.LexToken tables *#
+  #* split source into tokens *#
   lex: fn(code: string) -> !table<revo.LexToken>/revo.EvalError,
   Info: {
-    #* like "revo v1.2.3", or "revo #abc1234" for a debug build *#
     version: string,
-    #* worker thread count (see --threads) *#
     threads: number,
-    #* build features that are on: {ffi, isocline, ...} *#
     features: table<string, bool>,
     flags: {dump: bool, trace: bool, instr: bool, stack: bool},
     fiber_id: number,

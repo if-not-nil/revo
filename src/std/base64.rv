@@ -8,10 +8,9 @@ const native: {
 } = __internal_native("base64")
 
 #*
-encode as base64
 `{url = :true}` is the url-safe one, with no padding
 
-```repl
+```
 rεvo > const base64 = import("std:base64")
 rεvo > base64.encode("hi?")
 "aGk/"
@@ -24,9 +23,7 @@ pub fn encode(data: string, ?opts: {?url: bool}) -> string do
 end
 
 #*
-decode base64
-
-```repl
+```
 rεvo > const base64 = import("std:base64")
 rεvo > base64.decode("aGk/")
 {:ok, "hi?"}

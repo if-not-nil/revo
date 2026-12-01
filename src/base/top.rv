@@ -2,43 +2,39 @@
 welcome to revo's standard library
 !#
 
-#* returns length of string or table *#
+#* length of a string or table *#
 pub declare len = fn(value: any) -> number
 
-#* prints one value and returns it back *#
+#* print one value and give it back *#
 pub declare inspect = fn(value: any) -> any
 
-#* returns metatable of value or :undef *#
+#* metatable of a value *#
 pub declare get_meta = fn(value: any) -> table | :undef
 
-#* sets metatable of value *#
 pub declare set_meta = fn(value: any, meta: table|:undef) -> any
 
-#* returns type of value as atom: nil, number, string, atom, function, table, opaque, resource *#
+#* one of nil, number, string, atom, function, table, opaque, resource *#
 pub declare typeof = fn(value: any) -> atom
 
-#* panics if value is falsy *#
+#* panic if value is falsy *#
 pub declare assert = fn(value: any) -> any
 
-#* panics if values are not equal *#
+#* panic if values are not equal *#
 pub declare assert_eq = fn(a: any, b: any) -> any
 
-#* sleeps current fiber for given milliseconds *#
+#* park the current fiber for the milliseconds *#
 pub declare sleep = fn(ms: number) -> :parked
 
-#* panics with given message *#
 pub declare panic = fn(args: any...) -> never
 
-#* prints values to stdout with space separator *#
+#* print values to stdout, separated by spaces *#
 pub declare print = fn(args: any...) -> :ok
 
-#* hashes any value *#
 pub declare hash = fn(val: any) -> number
 
-#* :less, :equal or :greater *#
-pub declare compare = fn(a: any, b: any) -> atom
+pub declare compare = fn(a: any, b: any) -> :less | :equal | :greater
 
-#* reads one line from stdin, or until a custom delimiter (?opts: { delimiter: string|:nil|:eof }) *#
+#* read one line from stdin or until a custom delimiter *#
 pub declare input = fn(?opts: os.InputOpts...) -> !string
 
 # internal stuff
@@ -50,7 +46,7 @@ pub declare __internal_range = fn(start: number, end: number, step: number) -> f
 pub declare __internal_native = fn(name: string) -> table
 
 #* internal, do not use unless you know what you're doing. runs a test *#
-pub declare __internal_dotest = fn(name: string, body: function) -> :ok
+pub declare __internal_dotest = fn(name: string, body: function) -> :nil
 
 #* internal, pls dont use. runs a test suite *#
-pub declare __internal_dosuite = fn(name: string, body: function) -> :ok
+pub declare __internal_dosuite = fn(name: string, body: function) -> :nil

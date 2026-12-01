@@ -3,11 +3,11 @@
 const testing = import("std:testing")
 
 const native: {
-  #* counts frequencies of elements in an array table and returns a mapping of elements to their counts *#
+  #* how often each element appears *#
   frequencies: fn(input: table<any>) -> table<any, number>,
-  #* middle value of the input data *#
+  #* the middle value *#
   median: fn(input: table<number>) -> number,
-  #* most frequent value of the input data *#
+  #* the most frequent value *#
   mode: fn(input: table<any>) -> any,
 
   #* all statistics in one table *#
@@ -33,7 +33,6 @@ const native: {
     sample_kurtosis: number,
   },
   #* regression statistics of two data sets *#
-
   regression: fn(input1: table<number>, input2: table<number>) -> {
     n: number,
     sum_of_products: number,

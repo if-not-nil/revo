@@ -14,7 +14,10 @@ fn is_drive(p: string) -> bool do
   len(p) >= 2 and p[1] == ":" and p[0]:alnum?()
 end
 
-#* true for "/a" and "c:/a", false for "a" *#
+#*
+  is the path absolute?
+  "/a" and "c:/a" are, "a" isn't
+*#
 pub fn is_abs(path: string) -> bool do
   const p = seps(path)
   return p:starts_with?(SEP) or (is_drive(p) and len(p) >= 3 and p[2] == SEP)
@@ -28,7 +31,10 @@ fn trim_end(s: string, ch: string) -> string do
   s[0..n]
 end
 
-#* pieces of a normalized path, no empties and no "." *#
+#*
+  pieces of a normalized path
+  no empties and no "."
+*#
 fn comps(p: string) -> table<string> do
   let out = {}
   for part in p:split(SEP) do
@@ -44,7 +50,7 @@ fn root_of(p: string) -> string do
 end
 
 #*
-joins the parts with "/"
+join the parts with "/"
 
 a later absolute part wins, `join({"a", "/b"})` is "/b"
 *#
@@ -63,7 +69,7 @@ pub fn join(parts: table<string>) -> string do
   out
 end
 
-#* everything before the last separator, or :nil when there's none *#
+#* everything before the last separator *#
 pub fn dirname(path: string) -> string? do
   const p = trim_end(seps(path), SEP)
   if p == "" do
@@ -71,27 +77,30 @@ pub fn dirname(path: string) -> string? do
   end
 
   const i = p:reverse():index_of(SEP)
-  if i == :undef do return :nil end
+  if i == :nil do return :nil end
 
   const cut = len(p) - i - 1
   if (cut == 0) SEP else p[0..cut]
 end
 
-#* the last part, after the last separator *#
+#* the part after the last separator *#
 pub fn basename(path: string) -> string do
   const p = trim_end(seps(path), SEP)
   if (p == "") return SEP
 
   const i = p:reverse():index_of(SEP)
-  if (i == :undef) return p
+  if (i == :nil) return p
   p[len(p) - i..]
 end
 
-#* the last suffix, so ".gz" for "a.tar.gz". :nil when there is none *#
+#*
+  the last suffix
+  so ".gz" for "a.tar.gz"
+*#
 pub fn suffix(path: string) -> string? do
   const name = basename(path)
   const i = name:reverse():index_of(".")
-  if i == :undef do
+  if i == :nil do
     return :nil
   end
 
@@ -102,7 +111,10 @@ pub fn suffix(path: string) -> string? do
   return name[dot..]
 end
 
-#* the basename without its last suffix, so "a.tar" for "a.tar.gz" *#
+#*
+  the basename without its last suffix
+  so "a.tar" for "a.tar.gz"
+*#
 pub fn stem(path: string) -> string do
   const name = basename(path)
   const ext = suffix(name)
@@ -113,7 +125,10 @@ pub fn stem(path: string) -> string do
   return name[0..len(name) - len(ext)]
 end
 
-#* every suffix, so {".tar", ".gz"} for "a.tar.gz" *#
+#*
+  every suffix
+  {".tar", ".gz"} for "a.tar.gz"
+*#
 pub fn suffixes(path: string) -> table<string> do
   const name = basename(path)
   let out = {}
@@ -134,7 +149,7 @@ pub fn suffixes(path: string) -> table<string> do
   out
 end
 
-#* collapses "." and ".." and repeated separators *#
+#* collapse "." and ".." and repeated separators *#
 pub fn normalize(path: string) -> string do
   const p = seps(path)
   const rooted = p:starts_with?(SEP)
@@ -183,7 +198,7 @@ pub fn normalize(path: string) -> string do
 end
 
 #* how to get from one path to another *#
-pub fn relative(from: string, to: string) -> !string do
+pub fn relative(from: string, to: string) -> !string/:DifferentRoots do
   const f = normalize(from)
   const t = normalize(to)
   if root_of(f) != root_of(t) do return {:err, :DifferentRoots} end

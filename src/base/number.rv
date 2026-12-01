@@ -1,26 +1,39 @@
-#* global number helpers, calllable as `1337:nan?` and `number.nan?(1337)` *#
+#*
+  global number helpers
+  calllable as `1337:nan?` and `number.nan?(1337)`
+*#
 pub declare number = {
-  #* converts value to number: number("12") => 12 *#
-  __call: fn(value: string) -> number,
-  #* checks if number is NaN *#
+  #*
+    parse a string, `number("12") => 12`
+    - hex works, `"0x10"` is 16
+    - spaces around, like `" 12 "`, don't
+  *#
+  __call: fn(value: string) -> !number,
+  #* is the number NaN? *#
   nan?: fn(self: number) -> bool,
-  #* checks if number is finite *#
+  #* is the number finite? *#
   finite?: fn(self: number) -> bool,
-  #* checks if number is infinite *#
+  #* is the number infinite? *#
   inf?: fn(self: number) -> bool,
   #* largest integer <= self *#
   floor: fn(self: number) -> number,
   #* smallest integer >= self *#
   ceil: fn(self: number) -> number,
   #*
-    drops the fractional part toward 0
+    drop the fractional part toward 0
     `-1.5:trunc() == -1`, while `1.5:floor() == -2`
   *#
   trunc: fn(self: number) -> number,
-  #* rounds to nearest integer *#
+  #*
+    round to the nearest integer
+    - halves go away from zero, `2.5` is 3 and `-2.5` is -3
+  *#
   round: fn(self: number) -> number,
   #* absolute value *#
   abs: fn(self: number) -> number,
-  #* self, held between lo and hi. lo past hi gives hi *#
+  #*
+    `self` held between `lo` and `hi`
+    `lo` past `hi` gives `hi`
+  *#
   clamp: fn(self: number, lo: number, hi: number) -> number,
 }

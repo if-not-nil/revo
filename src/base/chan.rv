@@ -1,12 +1,36 @@
-#*
-  channels!
-  `chan(5)` makes one with a buffer of 5 and `chan()` makes an unbuffered one
-*#
+#* channels! *#
 pub declare chan = {
-  #* creates a channel, an unbuffered one waits for a `recv` on every `send` *#
+  #*
+    create a channel, `chan(5)` has a buffer of 5
+    an unbuffered one waits for a `recv` on every `send`
+  *#
   __call: fn(capacity: number?) -> resource,
-  #* sends value to the channel, parks when it's full *#
-  send: fn(self: resource, value: any) -> :ok,
-  #* receives a value from the channel, parks when it's empty *#
+  #*
+    send value to channel
+    park when it's full
+  *#
+  send: fn(self: resource, value: any) -> :ok | {:err, :Closed},
+  #*
+    receive a value from the channel
+    park when it's empty
+  *#
   recv: fn(self: resource) -> any,
+  #*
+    close the channel
+    what's already buffered can still be received, and after that `recv` gives `:undef`
+    parked receivers wake with `:undef` too
+  *#
+  close: fn(self: resource) -> resource,
+  #* is the channel closed? *#
+  closed?: fn(self: resource) -> bool,
+  #*
+    wait for whichever of the channels has a value first
+    takes 1 to 8 channels, and a closed one counts as ready with `:undef`
+  *#
+  select: fn(chans: table<resource>) -> {resource, any},
+  #*
+    a channel that gets `:ok` once after `ms`
+    so that a `select` can give up
+  *#
+  timeout: fn(ms: number) -> resource,
 }

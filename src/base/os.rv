@@ -1,41 +1,70 @@
 #* the machine you're running *#
 pub declare os = {
-  #* the command line arguments after the script name, a new table every call *#
-  args: fn() -> table,
-  #* returns current working directory path *#
+  #* the command line arguments after the script name *#
+  args: fn() -> table<string>,
+  #* current working directory *#
   cwd: fn() -> string,
-  #* changes cwd to the given path *#
-  chdir: fn(path: string) -> !atom,
-  #* exits the program with a status *#
+  #* change the cwd *#
+  chdir: fn(path: string) -> !:ok,
+  #* exit the program with a status *#
   exit: fn(status: number) -> never,
-  #* the value of an environment variable or :nil when it isn't set. without a name it's a table of all of them, so `os.env().HOME` *#
-  env: fn(?name: string) -> any,
-  #* sets an environment variable, returns :ok *#
+  #*
+    the value of an environment variable
+    without a name it's a table of all of them, so `os.env().HOME`
+  *#
+  env: fn(?name: string) -> string | table<string, string> | :nil,
+  #* set an environment variable *#
   setenv: fn(name: string, value: string) -> :ok,
-  #* returns current wall-clock time in milliseconds *#
+  #* the path a command would run from in PATH *#
+  which: fn(name: string) -> string?,
+  #*
+    the cpu architecture this interpreter was built for, like "aarch64" or "x86_64"
+    todo make this an atom or move into `revo.`
+  *#
+  arch: fn() -> string,
+  #* the current date in UTC, in ISO 8601 (YYYY-MM-DD) format *#
+  today: fn() -> string,
+  #* where temporary files are *#
+  tmpdir: fn() -> string,
+  #*
+    the absolute path with symlinks, `.` and `..` resolved
+    the path has to exist
+  *#
+  realpath: fn(path: string) -> !string,
+  #* wall-clock time in milliseconds *#
   now: fn() -> number,
-  #* returns monotonic clock in milliseconds *#
+  #* monotonic clock in milliseconds *#
   clock: fn() -> number,
-  #* returns table of directory entries *#
+  #* the entries of a directory *#
   readdir: fn(path: string) -> !table<{name: string, kind: atom}>,
-  #* does path exist? answers :false when missing, raises on unexpected io errors *#
+  #*
+    does the path exist?
+    raises on unexpected io errors
+  *#
   exists?: fn(path: string) -> bool,
   #*
-  removes a file or directory at path
-  recursive is optional, defaults to :false: removes a file or empty directory only, :true deletes the whole tree
+    remove a file or directory
+    `recursive` defaults to :false, which removes a file or an empty directory only
+    :true deletes the whole tree
   *#
-  remove: fn(path: string, recursive: bool?) -> !atom,
-  #* creates a directory; parents optional, defaults to :false: :true creates missing parents like `mkdir -p`. permissions optional, platform default when omitted *#
-  mkdir: fn(path: string, parents: bool?, permissions: number?) -> !atom,
-  #* ensures a file exists, creating it empty when missing and leaving existing entries alone *#
-  touch: fn(path: string) -> !atom,
-  #* copies a file to a new path, overwriting the destination *#
-  copy: fn(src: string, dst: string) -> !atom,
-  #* renames a file or directory *#
-  rename: fn(old_path: string, new_path: string) -> !atom,
-  #* get file metadata as a table from a path; follow optional, defaults to :true *#
+  remove: fn(path: string, recursive: bool?) -> !:ok,
+  #*
+    create a directory
+    `parents` defaults to :false, and :true creates missing parents like `mkdir -p`
+    `permissions` is the platform default when omitted
+  *#
+  mkdir: fn(path: string, parents: bool?, permissions: number?) -> !:ok,
+  #* create the file empty when it's missing and leave existing entries alone *#
+  touch: fn(path: string) -> !:ok,
+  #* copy a file and overwrite the destination *#
+  copy: fn(src: string, dst: string) -> !:ok,
+  #* rename a file or directory *#
+  rename: fn(old_path: string, new_path: string) -> !:ok,
+  #*
+    metadata of a path
+    `follow` defaults to :true
+  *#
   stat: fn(path: string, follow: bool?) -> !os.Stat,
-  #* file metadata as returned by file.stat and os.stat *#
   Stat: {
     size: number,
     kind: atom,
@@ -44,7 +73,6 @@ pub declare os = {
     atime: number,
     ctime: number,
   },
-  #* read input options *#
   InputOpts: {
     ?delimiter: string | :nil | :eof,
   },
@@ -53,23 +81,35 @@ pub declare os = {
 #* file handles *#
 pub declare file = {
   #*
-  wraps a path in a file handle table
-  mode is optional, defaults to "r": "r" opens an existing path, "w" creates or truncates a file, "a" creates or keeps a file
-  use `file.close()` when you're done with the handle
+    wrap a path in a file handle
+    `{mode = :read}` is the default and opens an existing path
+    `:write` creates or truncates a file
+    `:append` creates or keeps one
+
+    use `file.close()` when you're done with the handle
   *#
-  open: fn(path: string, mode: string?) -> !table,
-  #* reads the full file contents as a string *#
+  open: fn(path: string, opts: file.OpenOpts?) -> !table,
+
+  OpenOpts: {
+    ?mode: :read | :write | :append,
+  },
+  #* the lines of the whole file without their line breaks *#
+  lines: fn(self: table) -> !table<string>,
+  #* the whole file *#
   read: fn(self: table) -> !string,
   #*
-  overwrites the file with the provided string, or appends when append is :true
-  optional permissions default to the platform file default
+    overwrite the file with the string or append when `append` is :true
+    `permissions` is the platform file default when omitted
   *#
   write: fn(self: table, data: string, append: bool?, permissions: number?) -> !number,
-  #* get file metadata as a table; follow optional, defaults to :true: :false leaves symlinks alone *#
+  #*
+    metadata of the file
+    `follow` defaults to :true and :false leaves symlinks alone
+  *#
   stat: fn(self: table, follow: bool?) -> !os.Stat,
   #*
-  closes a file handle table
-  this is currently a logical close for wrapper handles
+    close the file handle
+    currently a logical close for wrapper handles
   *#
-  close: fn(self: table) -> !atom,
+  close: fn(self: table) -> !:ok,
 }

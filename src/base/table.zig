@@ -449,7 +449,7 @@ test "get index of a value" {
     try testing.topNumber("{:true, :false, 'hello', 1, 2, {1, 'hello' = 2}}:index_of({1, 'hello' = 2})", 5);
     try testing.topAtom(
         "{:true, :false, 'hello', 1, 2, {1, 'hello' = 2}}:index_of(3)",
-        "undef",
+        "nil",
     );
 }
 

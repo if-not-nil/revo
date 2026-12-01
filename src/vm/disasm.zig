@@ -3,6 +3,14 @@ const std = @import("std");
 const revo = @import("revo");
 
 pub fn printDisassembly(vm: *revo.VM, bytecode: revo.lang.Bytecode, source: []const u8) !void {
+    var out = std.Io.Writer.Allocating.init(vm.runtime.alloc);
+    defer out.deinit();
+
+    try writeDisassembly(&out.writer, vm, bytecode, source);
+    std.debug.print("{s}", .{out.written()});
+}
+
+pub fn writeDisassembly(w: *std.Io.Writer, vm: *revo.VM, bytecode: revo.lang.Bytecode, source: []const u8) !void {
     const insts = bytecode.instructions;
     const spans = bytecode.spans;
     const n = insts.len;
@@ -40,14 +48,14 @@ pub fn printDisassembly(vm: *revo.VM, bytecode: revo.lang.Bytecode, source: []co
     var prev_len: usize = 0;
 
     for (insts, 0..) |inst, pc| {
-        if (pc == 0) std.debug.print("; module\n", .{});
+        if (pc == 0) try w.writeAll("; module\n");
         if (entries.get(pc)) |name| {
-            if (pc != 0) std.debug.print("; fn {s}\n", .{name});
+            if (pc != 0) try w.print("; fn {s}\n", .{name});
         }
         if (is_target[pc]) {
-            std.debug.print("; L{d}", .{pc});
-            if (jumpers.get(pc)) |from| std.debug.print(" (from pc {d})", .{from});
-            std.debug.print("\n", .{});
+            try w.print("; L{d}", .{pc});
+            if (jumpers.get(pc)) |from| try w.print(" (from pc {d})", .{from});
+            try w.writeAll("\n");
         }
 
         const span = if (pc < spans.len)
@@ -66,11 +74,11 @@ pub fn printDisassembly(vm: *revo.VM, bytecode: revo.lang.Bytecode, source: []co
         if (st.len > 0 and !(st.len == prev_len and std.mem.eql(u8, st, prev_span[0..prev_len]))) {
             var full_buf: [320]u8 = undefined;
             const full = fmt(&full_buf, "{s: <44}  ; {s}", .{ base, st });
-            std.debug.print("{s}\n", .{full});
+            try w.print("{s}\n", .{full});
             prev_len = @min(st.len, prev_span.len);
             @memcpy(prev_span[0..prev_len], st[0..prev_len]);
         } else {
-            std.debug.print("{s}\n", .{base});
+            try w.print("{s}\n", .{base});
         }
     }
 }

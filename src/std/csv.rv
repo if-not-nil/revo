@@ -1,6 +1,5 @@
 #! encode values as csv and decode csvs back into revo values !#
 
-#* csv encoding and decoding options *#
 pub type Opts = {
   ?delimiter: string,
   ?terminator: string,
@@ -14,9 +13,7 @@ const native: {
 } = __internal_native("csv")
 
 #*
-encodes a revo value as a csv string
-
-```repl
+```
 rεvo > const csv = import("std:csv")
 rεvo > global dialect = { delimiter = ";", terminator = "~", quote = "*", bom = :false }
 rεvo > csv.encode({{"hi", "wow"}, {'yay; so cool!', "aaa"}}, dialect)
@@ -28,9 +25,9 @@ rεvo > csv.encode({{"hi", "wow"}, {'yay; so cool!', "aaa"}})
 pub const encode = native.encode
 
 #*
-decodes a csv string into a table of rows, with the same options as encode
+the options are the same as `encode`
 
-```repl
+```
 rεvo > const csv = import("std:csv")
 rεvo > "hi;wow~*yay; so cool!*;aaa~" |> csv.decode({ delimiter = ";", terminator = "~", quote = "*" })
 { { "hi", "wow" }, { "yay; so cool!", "aaa" } }

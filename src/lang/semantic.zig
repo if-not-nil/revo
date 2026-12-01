@@ -2364,10 +2364,15 @@ const SemanticChecker = struct {
                     // same name can exist as both a global and a module
                     // member; match the call kind (`t:m()` prepends self,
                     // so only namespaced members pair with colon calls)
+                    const module_hint: ?[]const u8 = if (callee_u.kind == .field) cst.identText(callee_obj) else null;
                     for (revo.base.specs.full_specs) |group| for (group) |*s| {
                         if (s.is_type) continue;
                         if (!std.mem.eql(u8, s.name, name)) continue;
                         const head = s.head;
+                        if (module_hint) |m| {
+                            if (head.kind == .namespaced and std.mem.eql(u8, head.module.?, m)) break :find_spec s;
+                            continue;
+                        }
                         if (implicit_self and head.kind == .namespaced) break :find_spec s;
                         if (!implicit_self and head.kind == .global) break :find_spec s;
                     };

@@ -1,5 +1,5 @@
 # a bare path is relative to this file, so `lib` finds lib/init.rv
-const lib = import("./lib")
+use "./lib"
 
 print(lib.greeting)
 print(lib.add(2, 3))

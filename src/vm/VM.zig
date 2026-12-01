@@ -69,11 +69,22 @@ pub const Fiber = struct {
         wait_id: u64,
     };
 
+    pub const SelectSet = struct {
+        pub const max = 8;
+        ids: [max]ChannelID = undefined,
+        len: u8 = 0,
+
+        pub fn has(self: *const SelectSet, id: ChannelID) bool {
+            return std.mem.findScalar(ChannelID, self.ids[0..self.len], id) != null;
+        }
+    };
+
     pub const WaitKind = union(enum) {
         none,
         join: FiberID,
         send: ChannelID,
         recv: ChannelID,
+        select: SelectSet,
         sleep,
         io: WaitKey,
     };
@@ -1294,40 +1305,13 @@ fn rerouteParked(self: *VM, fiber: *Fiber, base: usize, caller_frame_depth: usiz
     }
 }
 
-pub fn runFailure(self: *VM, err: RunError) RunFailure {
-    const kind: RunErrorKind = switch (err) {
-        inline else => |tag| @field(RunErrorKind, @errorName(tag)),
-    };
-
+pub fn captureTrace(self: *VM, out: *[RunFailure.max_trace_frames]revo.lang.diagnostic.TraceFrame) usize {
     const info = self.currentDebugInfo();
     const current_pc = if (self.currentFiber().pc > 0)
         self.currentFiber().pc - 1
     else
         0;
-
     const frames = self.currentFiber().frames.items;
-
-    var primary_span = if (info) |debug| self.spanAtPc(debug, current_pc) else null;
-
-    if (kind == .Panic and self.panic_message != null) {
-        if (self.panic_span) |span| primary_span = span;
-    }
-
-    const message = if (kind == .Panic and self.panic_message != null)
-        self.panic_message orelse unreachable
-    else if (self.runtime_message) |msg|
-        msg
-    else
-        kind.message();
-
-    var failure = RunFailure{
-        .kind = kind,
-        .report = .{
-            .message = message,
-            .source = if (info) |debug| debug.source else null,
-            .source_name = if (info) |debug| debug.source_name else null,
-        },
-    };
 
     var out_idx: usize = 0;
     var i = frames.len;
@@ -1337,7 +1321,7 @@ pub fn runFailure(self: *VM, err: RunError) RunFailure {
         i -= 1;
         const frame = frames[i];
         if (frame.closure_id == null) continue;
-        failure.trace[out_idx] = .{
+        out[out_idx] = .{
             .function_name = self.frameName(
                 frame.closure_id,
             ),
@@ -1365,6 +1349,43 @@ pub fn runFailure(self: *VM, err: RunError) RunFailure {
         };
         out_idx += 1;
     }
+    return out_idx;
+}
+
+pub fn runFailure(self: *VM, err: RunError) RunFailure {
+    const kind: RunErrorKind = switch (err) {
+        inline else => |tag| @field(RunErrorKind, @errorName(tag)),
+    };
+
+    const info = self.currentDebugInfo();
+    const current_pc = if (self.currentFiber().pc > 0)
+        self.currentFiber().pc - 1
+    else
+        0;
+
+    var primary_span = if (info) |debug| self.spanAtPc(debug, current_pc) else null;
+
+    if (kind == .Panic and self.panic_message != null) {
+        if (self.panic_span) |span| primary_span = span;
+    }
+
+    const message = if (kind == .Panic and self.panic_message != null)
+        self.panic_message orelse unreachable
+    else if (self.runtime_message) |msg|
+        msg
+    else
+        kind.message();
+
+    var failure = RunFailure{
+        .kind = kind,
+        .report = .{
+            .message = message,
+            .source = if (info) |debug| debug.source else null,
+            .source_name = if (info) |debug| debug.source_name else null,
+        },
+    };
+
+    const out_idx = self.captureTrace(&failure.trace);
     failure.trace_len = out_idx;
     failure.part_len = 2 + out_idx;
     failure.parts[0] = revo.lang.diagnostic.Part{ .@"error" = message };

@@ -1,37 +1,33 @@
 #* global string helpers, calllable as `"hello   world":split(" ")` and `string.split("hello  world", " ")` *#
 pub declare string = {
-  #* returns length of string *#
   len: fn(self: string) -> number,
-  #* converts string to uppercase *#
   upper: fn(self: string) -> string,
-  #* converts string to lowercase *#
   lower: fn(self: string) -> string,
-  #* replaces all occurrences of old with new *#
+  #* replace all occurrences of old with new *#
   replace: fn(self: string, old: string, new: string) -> string,
-  #* splits string by delimiter into table *#
+  #* split by a delimiter *#
   split: fn(self: string, delim: string) -> table<string>,
-  #* trims whitespace from both ends *#
+  #* trim whitespace from both ends *#
   trim: fn(self: string) -> string,
-  #* checks if string starts with prefix *#
+  #* does the string start with the prefix? *#
   starts_with?: fn(self: string, prefix: string) -> bool,
-  #* checks if string ends with suffix *#
+  #* does the string end with the suffix? *#
   ends_with?: fn(self: string, suffix: string) -> bool,
-  #* checks if all characters in the string are upper case *#
+  #* are all characters upper case? *#
   upper?: fn(self: string) -> bool,
-  #* checks if all characters in the string are lower case *#
+  #* are all characters lower case? *#
   lower?: fn(self: string) -> bool,
-  #* checks if all characters in the string are alphanumeric *#
+  #* are all characters alphanumeric? *#
   alnum?: fn(self: string) -> bool,
-  #* checks if all characters in the string are alphabetic *#
+  #* are all characters alphabetic? *#
   alpha?: fn(self: string) -> bool,
-  #* checks if all characters in the string are whitespace *#
+  #* are all characters whitespace? *#
   whitespace?: fn(self: string) -> bool,
-  #* checks if all characters in the string are punctuation *#
+  #* are all characters punctuation? *#
   punct?: fn(self: string) -> bool,
-  #* reverses the string *#
   reverse: fn(self: string) -> string,
   #*
-  chars of the string, one-char strings
+  the chars of the string, as one-char strings
 
   ```
   "asdf":chars() => {"a", "s", "d", "f"}
@@ -39,33 +35,46 @@ pub declare string = {
   *#
   chars: fn(self: string) -> table<string>,
   #*
+  the lines of the string without their line breaks
+
+  ```
+  "a\nb\n":lines() => {"a", "b"}
+  ```
+  *#
+  lines: fn(self: string) -> table<string>,
+  #*
   the byte at index `i`, 0 when you leave it out
+  - past the end it's `:undef`
+  - a negative index is an error
 
   ```
   "a":byte() => 97
   ```
   *#
   byte: fn(self: string, ?i: number) -> number | :undef,
-  #* checks if string contains substring *#
+  #* does the string contain the substring? *#
   has?: fn(self: string, substr: string) -> bool,
-  #* ret 0-based index of substring or :undef *#
-  index_of: fn(self: string, substr: string) -> number|:undef,
+  #* the 0-based index of a substring *#
+  index_of: fn(self: string, substr: string) -> number | :nil,
   #*
   the one-char string for a byte value
+  - an error when the value is out of ascii range
 
   ```
   string.char(97) => "a"
   ```
   *#
   char: fn(code: number) -> string,
-  #* joins table elements into string with separator *#
+  #* join table elements with a separator *#
   join: fn(table: table<string>, sep: string) -> string,
-  #* converts value to string: string(x) *#
+  #* `string(x)` *#
   __call: fn(value: any) -> string,
-  #* concatenates two strings *#
   concat: fn(self: string, other: string) -> string,
-  #* repeats string n times *#
+  #*
+    repeat the string n times
+    - 0 gives an empty string, a negative n is an error
+  *#
   repeat: fn(self: string, n: number) -> string,
-  #* formats a string with `%v` (plain), `%?` (debug) and `%p` (pretty) specifiers *#
+  #* format with `%v` (plain), `%?` (debug) and `%p` (pretty) specifiers *#
   format: fn(self: string, args: any...) -> string,
 }

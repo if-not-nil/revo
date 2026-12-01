@@ -1,8 +1,7 @@
 #! assertions for tests, all return results instead of panicking !#
 
 #*
-gives the value back as `{:ok, v}`, or `{:err, :ExpectFailed}` when it is falsy
-
+fail the test when the value is falsy
 use `?` on it to stop the test right there
 *#
 pub fn expect(value: any) -> !any/:ExpectFailed do
@@ -12,8 +11,7 @@ pub fn expect(value: any) -> !any/:ExpectFailed do
 end
 
 #*
-gives the first value back as `{:ok, a}`, or `{:err, :NotEqual}` when the two
-are not equal
+fail the test when the two are not equal
 *#
 pub fn expect_eq(a: any, b: any) -> !any/:NotEqual do
   match a == b

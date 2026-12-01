@@ -61,6 +61,9 @@ pub const ChannelState = struct {
     send_head: usize = 0,
     recv_waiters: std.ArrayList(ChannelWaiter),
     recv_head: usize = 0,
+    /// nothing can be sent anymore
+    /// whats already queued can still be received
+    closed: bool = false,
 
     pub fn init(alloc: std.mem.Allocator, cap: usize) !ChannelState {
         const queue_cap = if (cap == 0) 1 else cap;
@@ -146,6 +149,7 @@ fn popLiveWaiter(
         const matches = switch (fiber.wait) {
             .send => |cid| dir == .send and cid == channel_id,
             .recv => |cid| dir == .recv and cid == channel_id,
+            .select => |set| dir == .recv and set.has(channel_id),
             else => false,
         };
 
@@ -159,6 +163,8 @@ fn popLiveWaiter(
 pub const SleepWaiter = struct {
     fiber_id: FiberID,
     wake_at_ns: u64,
+    /// a timer rather than a sleeping fiber: it sends `:ok` to this chan
+    chan: ?ChannelID = null,
 };
 
 /// min-heap sift helper keyed on wake_at_ns
@@ -527,7 +533,7 @@ pub fn isIdle(self: *@This(), active_baseline: usize) bool {
     if (self.active > active_baseline) return false;
     if (self.ring_head != self.ring_tail) return false;
     if (self.waiting_cnt > 0) return false;
-    if (self.sleepers.items.len > 0) return false;
+    for (self.sleepers.items) |sl| if (sl.chan == null) return false;
 
     return true;
 }
@@ -700,17 +706,21 @@ pub fn parkCurrentForSleepMS(self: *@This(), ms: u64, now_ns: u64) !void {
 }
 
 /// wake any fibers whose sleep timer has expired
-pub inline fn wakeDueSleepers(self: *@This(), now_ns: u64) !void {
+pub inline fn wakeDueSleepers(self: *@This(), vm: *VM, now_ns: u64) !void {
     self.mutex.lock();
     defer self.mutex.unlock();
 
-    try self.wakeDueSleepersLocked(now_ns);
+    try self.wakeDueSleepersLocked(vm, now_ns);
 }
 
-inline fn wakeDueSleepersLocked(self: *@This(), now_ns: u64) !void {
+inline fn wakeDueSleepersLocked(self: *@This(), vm: *VM, now_ns: u64) !void {
     while (self.sleepers.items.len > 0) {
         if (self.sleepers.items[0].wake_at_ns > now_ns) break;
         const sleeper = self.popSleeperLocked() orelse break;
+        if (sleeper.chan) |cid| {
+            try self.channelDeliverLocked(vm, cid, Value.new.core(.ok));
+            continue;
+        }
         try self.wakeFiberLocked(sleeper.fiber_id, null);
     }
 }
@@ -745,24 +755,43 @@ pub fn channelCreate(
 /// deliver or park; parks the sender when nobody can take it right now
 pub fn channelSend(
     self: *@This(),
+    vm: *VM,
     channel_id: ChannelID,
     value: Value,
 ) !void {
     self.mutex.lock();
     defer self.mutex.unlock();
-    try self.channelSendLocked(channel_id, value);
+    try self.channelSendLocked(vm, channel_id, value);
+}
+
+fn receiverValue(self: *@This(), vm: *VM, waiter: ChannelWaiter, value: Value) !Value {
+    if (self.fibers.items[waiter.fiber_id].wait != .select) return value;
+    return vm.tableOfSlice(&.{ waiter.value.?, value });
+}
+
+fn channelDeliverLocked(self: *@This(), vm: *VM, channel_id: ChannelID, value: Value) !void {
+    var channel = self.channels.getPtr(channel_id) orelse return;
+    if (channel.closed) return;
+
+    if (popLiveWaiter(self, &channel.recv_waiters, &channel.recv_head, channel_id, .recv)) |waiter| {
+        try self.wakeFiberLocked(waiter.fiber_id, try self.receiverValue(vm, waiter, value));
+        return;
+    }
+    if (channel.queueLen() < channel.queue.items.len) try channel.pushQueue(value);
 }
 
 fn channelSendLocked(
     self: *@This(),
+    vm: *VM,
     channel_id: ChannelID,
     value: Value,
 ) !void {
     var channel = self.channels.getPtr(channel_id) orelse return error.InvalidChannel;
+    if (channel.closed) return error.ChannelClosed;
 
     // hand off straight to a live receiver when one is parked
     if (popLiveWaiter(self, &channel.recv_waiters, &channel.recv_head, channel_id, .recv)) |waiter| {
-        try self.wakeFiberLocked(waiter.fiber_id, value);
+        try self.wakeFiberLocked(waiter.fiber_id, try self.receiverValue(vm, waiter, value));
         return;
     }
 
@@ -787,6 +816,23 @@ pub fn channelRecv(self: *@This(), channel_id: ChannelID) !?Value {
 }
 
 fn channelRecvLocked(self: *@This(), channel_id: ChannelID) !?Value {
+    if (try self.channelTryRecvLocked(channel_id)) |value| return value;
+
+    var channel = self.channels.getPtr(channel_id) orelse return error.InvalidChannel;
+    try channel.recv_waiters.append(self.alloc, .{ .fiber_id = self.currentID() });
+
+    const fiber = self.currentFiber();
+    self.setFiberStateLocked(self.currentID(), .waiting);
+    fiber.running = false;
+    fiber.wait = .{ .recv = channel_id };
+    self.signalWakeup();
+    return null;
+}
+
+/// value when one is there
+/// `:undef` from a closed and empty chan
+/// else null
+fn channelTryRecvLocked(self: *@This(), channel_id: ChannelID) !?Value {
     var channel = self.channels.getPtr(channel_id) orelse return error.InvalidChannel;
 
     if (channel.queueLen() > 0) {
@@ -808,11 +854,131 @@ fn channelRecvLocked(self: *@This(), channel_id: ChannelID) !?Value {
         return sender.value.?;
     }
 
-    try channel.recv_waiters.append(self.alloc, .{ .fiber_id = self.currentID() });
+    if (channel.closed) return Value.new.core(.undef);
+    return null;
+}
+
+/// closes chan
+/// parked receivers get `:undef` and parked senders `closed`
+/// false when it was closed already
+pub fn channelClose(self: *@This(), vm: *VM, channel_id: ChannelID, closed_err: Value) !bool {
+    self.mutex.lock();
+    defer self.mutex.unlock();
+
+    var channel = self.channels.getPtr(channel_id) orelse return error.InvalidChannel;
+    if (channel.closed) return false;
+    channel.closed = true;
+
+    while (popLiveWaiter(self, &channel.recv_waiters, &channel.recv_head, channel_id, .recv)) |waiter|
+        try self.wakeFiberLocked(waiter.fiber_id, try self.receiverValue(vm, waiter, Value.new.core(.undef)));
+    while (popLiveWaiter(self, &channel.send_waiters, &channel.send_head, channel_id, .send)) |waiter|
+        try self.wakeFiberLocked(waiter.fiber_id, closed_err);
+    return true;
+}
+
+pub fn channelClosed(self: *@This(), channel_id: ChannelID) !bool {
+    self.mutex.lock();
+    defer self.mutex.unlock();
+    return (self.channels.getPtr(channel_id) orelse return error.InvalidChannel).closed;
+}
+
+/// the first chan with something it can  take as `{chan, value}`
+/// else parks on all of them
+/// null means parked
+/// the wake brings the `{chan, value}`
+pub fn channelSelect(self: *@This(), vm: *VM, ids: []const ChannelID, handles: []const Value) !?Value {
+    self.mutex.lock();
+    defer self.mutex.unlock();
+
+    for (ids, handles) |id, handle| {
+        if (try self.channelTryRecvLocked(id)) |value|
+            return try vm.tableOfSlice(&.{ handle, value });
+    }
+
+    var set: Fiber.SelectSet = .{};
+    for (ids, handles) |id, handle| {
+        var channel = self.channels.getPtr(id) orelse return error.InvalidChannel;
+        try channel.recv_waiters.append(self.alloc, .{ .fiber_id = self.currentID(), .value = handle });
+        set.ids[set.len] = id;
+        set.len += 1;
+    }
+
     const fiber = self.currentFiber();
     self.setFiberStateLocked(self.currentID(), .waiting);
     fiber.running = false;
-    fiber.wait = .{ .recv = channel_id };
+    fiber.wait = .{ .select = set };
     self.signalWakeup();
     return null;
+}
+
+/// a chan that gets `:ok` once, `ms` from now
+pub fn channelTimeout(self: *@This(), tables: anytype, ms: u64, now_ns: u64) !ChannelID {
+    const id = try self.channelCreate(tables, 1);
+
+    self.mutex.lock();
+    defer self.mutex.unlock();
+    try self.pushSleeperLocked(.{ .fiber_id = self.currentID(), .wake_at_ns = now_ns + ms * std.time.ns_per_ms, .chan = id });
+    return id;
+}
+
+/// wakes a parked fiber with `value` (a {:err, :Cancelled}) and forgets hwat it waited on
+/// 
+/// false when it wasn't parked
+pub fn cancelFiber(self: *@This(), fid: FiberID, value: Value) !bool {
+    self.mutex.lock();
+    defer self.mutex.unlock();
+
+    if (fid >= self.fibers.items.len) return false;
+    const fiber = self.fibers.items[fid];
+    if (fiber.state != .waiting) return false;
+
+    switch (fiber.wait) {
+        .join => |target| {
+            const waiters = &self.fibers.items[target].waiters;
+            if (std.mem.findScalar(FiberID, waiters.items, fid)) |i| _ = waiters.orderedRemove(i);
+        },
+        .send, .recv, .select => self.dropChannelWaiterLocked(fid),
+        .sleep => {
+            var i: usize = 0;
+            while (i < self.sleepers.items.len) {
+                if (self.sleepers.items[i].fiber_id == fid and self.sleepers.items[i].chan == null) {
+                    _ = self.sleepers.swapRemove(i);
+                } else i += 1;
+            }
+            // swapRemove broke the heap order!!! do it all again
+            var j = self.sleepers.items.len / 2;
+            while (j > 0) {
+                j -= 1;
+                siftDown(&self.sleepers, j);
+            }
+        },
+        .io => {
+            var i = self.io_waiters.items.len;
+            while (i > 0) {
+                i -= 1;
+                if (self.io_waiters.items[i].fiber_id != fid) continue;
+                const w = self.io_waiters.swapRemove(i);
+                if (w.on_deinit) |deinit_fn| deinit_fn(self.alloc, w.token);
+            }
+        },
+        .none => {},
+    }
+
+    try self.wakeFiberLocked(fid, value);
+    return true;
+}
+
+/// takes a fiber out of every chans waiter lists
+fn dropChannelWaiterLocked(self: *@This(), fid: FiberID) void {
+    var it = self.channels.valueIterator();
+    while (it.next()) |channel| {
+        inline for (.{ .{ &channel.send_waiters, &channel.send_head }, .{ &channel.recv_waiters, &channel.recv_head } }) |pair| {
+            const list = pair[0];
+            const head = pair[1];
+            var i = head.*;
+            while (i < list.items.len) {
+                if (list.items[i].fiber_id == fid) _ = list.orderedRemove(i) else i += 1;
+            }
+        }
+    }
 }

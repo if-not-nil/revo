@@ -75,6 +75,21 @@ pub const Impl = struct {
         return .data(try vm.tableOfSlice(out.items));
     }
 
+    pub fn lines(vm: *VM, self: Args.string) !HostResult {
+        const str = vm.stringValue(@backingInt(self));
+        var out: std.ArrayList(Value) = .empty;
+        defer out.deinit(vm.runtime.alloc);
+
+        var it = std.mem.splitScalar(u8, str, '\n');
+        while (it.next()) |raw| {
+            // the empty piece after a last "\n" is not a line
+            if (it.peek() == null and raw.len == 0) break;
+            const line = std.mem.trimEnd(u8, raw, "\r");
+            try out.append(vm.runtime.alloc, try vm.ownValueStringNoDedup(line));
+        }
+        return .data(try vm.tableOfSlice(out.items));
+    }
+
     pub fn byte(vm: *VM, self: Args.string, idx: Args.Optional(.number, 0)) !HostResult {
         const str = vm.stringValue(@backingInt(self));
         const i = root.host.numToInt(usize, idx.value) orelse return .errType(1, "non-negative integer", "invalid integer");
@@ -88,7 +103,7 @@ pub const Impl = struct {
         if (std.mem.find(u8, str, s)) |idx| {
             return .data(Value.new.num(idx));
         }
-        return .data(revo.Value.new.core(.undef));
+        return .data(revo.Value.new.core(.nil));
     }
 
     pub fn char(vm: *VM, n: Args.number) !HostResult {
@@ -233,6 +248,15 @@ test "string metatable" {
     try testing.topString("\"asdf\" ~ \"qwer\"", "asdfqwer");
 }
 
+test "string lines" {
+    try testing.topNumber("\"a\\nb\\n\":lines():len()", 2);
+    try testing.topNumber("\"a\\nb\":lines():len()", 2);
+    try testing.topNumber("\"\":lines():len()", 0);
+    try testing.topNumber("\"\\n\\n\":lines():len()", 2);
+    try testing.topString("\"a\\r\\nb\":lines()[0]", "a");
+    try testing.topString("\"x\\ny\":lines()[1]", "y");
+}
+
 test "string methods" {
     try testing.topTrue("\"hello\":has?(\"ell\")");
     try testing.topFalse("\"hello\":has?(\"xyz\")");
@@ -242,7 +266,7 @@ test "string methods" {
     try testing.topFalse("\"Hello\":lower?()");
     try testing.topFalse("\"hello\":has?(\"xyz\")");
     try testing.topNumber("\"hello\":index_of(\"ll\")", 2);
-    try testing.topAtom("\"hello\":index_of(\"zz\")", "undef");
+    try testing.topAtom("\"hello\":index_of(\"zz\")", "nil");
     try testing.topString("string.char(97)", "a");
     try testing.topNumber("\"a\":byte()", 97);
     try testing.topNumber("\"hello\":byte(1)", 101);

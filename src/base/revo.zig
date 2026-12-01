@@ -62,6 +62,125 @@ pub const Impl = struct {
         }
     }
 
+    pub fn check(vm: *VM, source: Args.string) !HostResult {
+        const src = vm.stringValue(@backingInt(source));
+        var warnings: ?diagnostic.Report = null;
+        defer if (warnings) |*w| w.deinit();
+
+        const result = revo.lang.pipeline.buildWithWarnings(vm, .{ .text = src, .name = "<check>" }, .{}, &warnings) catch |err| return .other(@errorName(err));
+        switch (result) {
+            .ok => |bytecode| {
+                vm.runtime.alloc.free(bytecode.instructions);
+                vm.runtime.alloc.free(bytecode.spans);
+
+                const out = try vm.tables.create();
+                if (warnings) |w| {
+                    var rep = w;
+                    if (rep.message.len == 0) rep.message = diagnostic.firstWarn(rep) orelse "warning";
+                    const table = try diagnostic.evalErrorTable(vm, rep, "<check>", src, "semantic", null, &.{});
+                    try (try vm.tables.get(out)).array.append(vm.runtime.alloc, table);
+                }
+                return HostResult.Ok(vm, Value.new.table(out));
+            },
+            .err => |build_err| {
+                const rep = revo.lang.pipeline.errorReport(build_err);
+                const table = try diagnostic.evalErrorTable(vm, rep, "<check>", src, @tagName(build_err), null, &.{});
+                vm.runtime.resetDiagArena();
+                return HostResult.errValue(vm, table);
+            },
+        }
+    }
+
+    pub fn format(vm: *VM, source: Args.string) !HostResult {
+        const src = vm.stringValue(@backingInt(source));
+        const out = revo.lang.fmt.format(vm.runtime.alloc, src) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => return HostResult.Err(vm, @errorName(err)),
+        };
+        return HostResult.Ok(vm, try vm.adoptValueString(out));
+    }
+
+    pub fn disassemble(vm: *VM, source: Args.string) !HostResult {
+        const src = vm.stringValue(@backingInt(source));
+        const result = revo.lang.build(vm, .{ .text = src, .name = "<disassemble>" }, .{}) catch |err| return .other(@errorName(err));
+        switch (result) {
+            .ok => |bytecode| {
+                defer vm.runtime.alloc.free(bytecode.instructions);
+                defer vm.runtime.alloc.free(bytecode.spans);
+
+                var out = std.Io.Writer.Allocating.init(vm.runtime.alloc);
+                defer out.deinit();
+                try revo.vm.disasm.writeDisassembly(&out.writer, vm, bytecode, src);
+                return HostResult.Ok(vm, try vm.ownValueString(out.written()));
+            },
+            .err => |build_err| {
+                const rep = revo.lang.pipeline.errorReport(build_err);
+                const table = try diagnostic.evalErrorTable(vm, rep, "<disassemble>", src, @tagName(build_err), null, &.{});
+                vm.runtime.resetDiagArena();
+                return HostResult.errValue(vm, table);
+            },
+        }
+    }
+
+    pub fn doc(vm: *VM, source: Args.string) !HostResult {
+        const src = vm.stringValue(@backingInt(source));
+        const alloc = vm.runtime.alloc;
+
+        const extracted = revo.lang.docgen.docsExtract(alloc, src) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => return HostResult.Err(vm, @errorName(err)),
+        };
+        defer revo.lang.docgen.freeSpecs(alloc, extracted.specs);
+
+        const refs = try alloc.alloc(*const revo.lang.docgen.FnSpec, extracted.specs.len);
+        defer alloc.free(refs);
+        for (extracted.specs, refs) |*spec, *ref| ref.* = spec;
+
+        var out = std.Io.Writer.Allocating.init(alloc);
+        defer out.deinit();
+        try revo.lang.docgen.renderText(alloc, &out.writer, refs, extracted.module_doc, false);
+        return HostResult.Ok(vm, try vm.ownValueString(out.written()));
+    }
+
+    pub fn deps(vm: *VM, path: Args.string) !HostResult {
+        const name = vm.stringValue(@backingInt(path));
+        const text = std.Io.Dir.cwd().readFileAlloc(vm.runtime.io, name, vm.runtime.alloc, .unlimited) catch |err|
+            return HostResult.Err(vm, @errorName(err));
+        defer vm.runtime.alloc.free(text);
+
+        var graph = revo.lang.import_graph.Graph.init(vm.runtime.alloc);
+        defer graph.deinit();
+        try revo.lang.pipeline.importGraph(vm, .{ .name = name, .text = text }, &graph);
+
+        const out = try vm.tables.create();
+        for (graph.files.keys()) |dep| {
+            const v = try vm.ownValueString(dep);
+            try (try vm.tables.get(out)).array.append(vm.runtime.alloc, v);
+        }
+        return HostResult.Ok(vm, Value.new.table(out));
+    }
+
+    pub fn stack(vm: *VM) !HostResult {
+        var trace: [revo.vm.RunFailure.max_trace_frames]diagnostic.TraceFrame = undefined;
+        const n = vm.captureTrace(&trace);
+
+        const out = try vm.tables.create();
+        for (trace[0..n]) |frame| {
+            const row = try vm.tables.create();
+            try vm.putField(row, "file", if (frame.source_name) |name| try vm.ownValueString(name) else Value.new.nil());
+            try vm.putField(row, "line", if (frame.span) |sp| Value.new.num(sp.line) else Value.new.nil());
+            try vm.putField(row, "fn", try vm.ownValueString(frame.function_name));
+            try (try vm.tables.get(out)).array.append(vm.runtime.alloc, Value.new.table(row));
+        }
+        return .data(Value.new.table(out));
+    }
+
+    pub fn gc(vm: *VM) !HostResult {
+        vm.gc_pending = true;
+        vm.maybeCollectGarbage();
+        return .coreAtom(.ok);
+    }
+
     fn tokenTable(vm: *VM, src: []const u8, tok: revo.lang.Token) !Value {
         const class: revo.lang.TokenClass = switch (tok.type) {
             .ident => if (revo.lang.identIsFunction(src, tok.end)) .function else .variable,

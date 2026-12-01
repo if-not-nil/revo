@@ -3,9 +3,9 @@ provides an undo-tree structure
 
 usage example:
 ```revo
-const ut = import("./undotree")
+use "./undotree"
 
-let hist = ut.start("")
+let hist = undotree.start("")
 hist:add("1234")
 hist:add("qwer")
 hist:undo()
@@ -38,16 +38,6 @@ pub type State<T> = {
   parent_id: number | :root,
   child_ids: table<number>,
 }
-
-#* helper function because math.max doesn't do tables *#
-
-
-fn _histmax(t: table<number>) do
-  let o = 0
-  for n in t
-    o = math.max(o, n)
-  o
-end
 
 #* add a child state to the current one, returns id of the child *#
 
@@ -83,7 +73,7 @@ pub fn redo<T>(self: History<T>, to: number | :latest) -> Result<T> do
   match to
   | :latest => do
     if self.tl[self.cur].child_ids:len() > 0 do
-      self.cur = _histmax(self.tl[self.cur].child_ids)
+      self.cur = self.tl[self.cur].child_ids:max() orelse 0
       {:ok, self.tl[self.cur].data}
     end
 

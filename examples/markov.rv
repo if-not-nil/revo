@@ -10,26 +10,7 @@
 !#
 
 const CORPUS_PATH = "_ign-data-smaller.txt"
-type Rng = {state: number, next: function}
-
-
-fn rng_next(self: Rng, n: number) do
-  self.state = (self.state * 1103515245 + 12345) % 2147483648
-  self.state % n
-  # |> inspect
-end
-
-
-test "rng doesnt output 0" do
-  const rng: Rng = {state = os.clock(), next = rng_next}
-
-  for i in 0..100 do
-    if (not rng:next(1000) != 0)
-      print("got 0 on ", i) and return {:err, :UhOh}
-  end
-end
-
-const rng: Rng = {state = os.clock(), next = rng_next}
+const dice = rng()
 
 
 fn pref(a: any, b: any) string.format("%v %v", a, b)
@@ -111,33 +92,31 @@ fn chain_take(self: Chain, params: table) -> string do
   end else do
     self.starts
   end
-  const start = pool[rng:next(len(pool))]
+  const start = dice:pick(pool)
   let w1 = start[0]
   let w2 = start[1]
-  # print(rng:next(len(pool)), start, w1, w2)
 
   # keep walking until you hit the limit or run out of useful continuations
   for i in 0..count do
     match self.state[pref(w1, w2)]
     | x when not x => do
       # if the chain has no edge here, jump to another learned prefix
-      const next = pool[rng:next(len(pool))]
+      const next = dice:pick(pool)
       w1 = next[0]
       w2 = next[1]
     end
     | list when len(list) < 1 => do
       # empty buckets mean the chain dried out, so restart from a real prefix
-      const next = pool[rng:next(len(pool))]
+      const next = dice:pick(pool)
       w1 = next[0]
       w2 = next[1]
     end
     | list when len(list) >= 1 => do
-      const n = len(list)
-      const nextword = list[rng:next(n)]
+      const nextword = dice:pick(list)
 
       if nextword == NOWORD do
         # the sentinel says the sentence ended, so jump instead of stopping
-        const next = pool[rng:next(len(pool))]
+        const next = dice:pick(pool)
         w1 = next[0]
         w2 = next[1]
       end else do

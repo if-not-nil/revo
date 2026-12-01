@@ -1,18 +1,23 @@
-# `rng()` makes a generator seeded from the clock
+# make a generator seeded from the clock
 const r = rng()
 
-# `r:int(10)` is a random integer in [0, 10], `r:int(4, 12)` one in [4, 12]
+# get a random integer in [0, 10], `r:int(4, 12)` one in [4, 12]
 print("r:int(10) = #{r:int(10)}")
 print("r:int(4, 12) = #{r:int(4, 12)}")
 
-# `r:float()` is a random float in [0, 1)
+# get a random float in [0, 1)
 print("r:float() = #{r:float()}")
 
-# `r:pick` gives a random element of the array part, so `r:pick({"hi" = 1})` is `:nil`
+# take a random element of the array part, (r:pick({"hi" = 1}) == :nil)
 print("r:pick({1, 2, 3, 'hi', :false}) = #{r:pick({1, 2, 3, 'hi', :false})}")
 
+# mix the array part inplace and give the table back
+print("r:shuffle({1, 2, 3, 4, 5}) = #{r:shuffle({1, 2, 3, 4, 5}):join(", ")}")
+
 print("\n --- rng(2226) -----")
+
 # a fixed seed gives the same sequence every time
 const seeded = rng(2226)
+
 for _ in 0..7
   print(seeded:int(10))

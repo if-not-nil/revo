@@ -104,7 +104,7 @@ test "vm channel handoff wakes blocked receiver" {
     try testing.expectEqual(@as(VM.Fiber.State, .waiting), vm.currentFiber().state);
 
     vm.sched.setCurrent(0);
-    try vm.sched.channelSend(ch, Value.new.num(99));
+    try vm.sched.channelSend(&vm, ch, Value.new.num(99));
 
     try testing.expectEqual(@as(VM.Fiber.State, .ready), vm.sched.fibers.items[1].state);
     try testing.expectEqual(@as(f64, 99), vm.sched.fibers.items[1].registers[0].asNumOpt().?);
@@ -150,7 +150,7 @@ test "vm channel buffered send then recv" {
     defer vm.deinit();
 
     const ch = try vm.sched.channelCreate(&vm.tables, 1);
-    try vm.sched.channelSend(ch, Value.new.num(7));
+    try vm.sched.channelSend(&vm, ch, Value.new.num(7));
 
     const before = vm.currentFiber().registers_len;
     if (try vm.sched.channelRecv(ch)) |value| {

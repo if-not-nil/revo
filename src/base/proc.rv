@@ -1,13 +1,24 @@
 #* child processes *#
 pub declare proc = {
-  #* starts a subprocess with piped stdout and stderr, `cmd` is the program and then its arguments *#
+  #*
+    start a subprocess with piped stdout and stderr
+    `cmd` is the program and then its arguments
+  *#
   start: fn(cmd: table<string>) -> !resource,
   #*
-    waits for the process to exit and gives back everything it printed
-    code is the exit status, or minus the signal number when it was killed by one
+    wait for the process to exit and collect everything it printed
+    `code` is the exit status or minus the signal number when it was killed by one
   *#
   wait: fn(self: resource) -> !proc.Exit,
-  #* kills a process that was never waited for, and frees it *#
+  #* process id *#
+  pid: fn(self: resource) -> number,
+  #*
+    send a signal to the process
+    `:term` by default
+    it doesnt wait (so `wait` still yields the Exit)
+  *#
+  kill: fn(self: resource, ?signal: proc.Signal) -> !:ok,
+  #* kill a process that wasn't ever waited for and free it *#
   __gc: fn(self: resource) -> :ok,
   Exit: {
     out: string,
@@ -15,3 +26,5 @@ pub declare proc = {
     code: number,
   },
 }
+
+type proc.Signal = :term | :kill | :int | :hup | :quit | :usr1 | :usr2 | number

@@ -183,7 +183,7 @@ fn requeueAndExit(vm: *VM, fid: VM.FiberID) void {
 fn waitForActivity(self: *VM) VM.RunError!bool {
     gilLock(self);
     defer gilUnlock(self);
-    try self.sched.wakeDueSleepers(self.schedNowMonotonicNs());
+    try self.sched.wakeDueSleepers(self, self.schedNowMonotonicNs());
 
     // idle means nothing outstanding beyond our own ancestral quanta
     if (self.sched.isIdle(self.run_depth - 1)) {
@@ -203,7 +203,7 @@ fn waitForActivity(self: *VM) VM.RunError!bool {
                 return error.Panic;
         }
 
-        try self.sched.wakeDueSleepers(self.schedNowMonotonicNs());
+        try self.sched.wakeDueSleepers(self, self.schedNowMonotonicNs());
         return true;
     }
 
@@ -237,7 +237,7 @@ fn waitForActivity(self: *VM) VM.RunError!bool {
                 gilTakeAfterBlocking(self, depth);
             }
         }
-        try self.sched.wakeDueSleepers(self.schedNowMonotonicNs());
+        try self.sched.wakeDueSleepers(self, self.schedNowMonotonicNs());
     } else if (has_waiting) {
         // channel waiters without io backend, so yield to avoid busy-wait
         const depth = gilDropForBlocking(self);

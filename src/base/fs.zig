@@ -2,11 +2,11 @@ const Args = root.host.ArgTypes;
 
 const OpenMode = enum { r, w, a };
 
-const open_modes = std.StaticStringMap(OpenMode).initComptime(.{
-    .{ "r", .r },
-    .{ "w", .w },
-    .{ "a", .a },
-});
+const open_modes = [_]struct { name: []const u8, mode: OpenMode }{
+    .{ .name = "read", .mode = .r },
+    .{ .name = "write", .mode = .w },
+    .{ .name = "append", .mode = .a },
+};
 
 const dir_default: f64 = if (builtin.target.os.tag == .windows) 0 else 0o777;
 const file_default: f64 = if (builtin.target.os.tag == .windows) 0 else 0o666;
@@ -19,6 +19,64 @@ pub const Impl = struct {
         _ = path;
 
         return .{ .ok = Value.new.core(.ok) };
+    }
+
+    pub fn @"os.which"(vm: *VM, name: Args.string) !HostResult {
+        const cmd = vm.stringValue(@backingInt(name));
+        if (cmd.len == 0) return .data(Value.new.nil());
+
+        // a name with a slash is a path and PATH isnt searched for it
+        if (std.mem.findScalar(u8, cmd, '/') != null) {
+            const expanded = expandPath(vm, cmd) catch |err| return progErr(err);
+            defer vm.runtime.alloc.free(expanded);
+
+            if (!isExecutable(vm, expanded)) return .data(Value.new.nil());
+            return .data(try vm.ownValueString(expanded));
+        }
+
+        const path_z = std.c.getenv("PATH") orelse return .data(Value.new.nil());
+        var dirs = std.mem.splitScalar(u8, std.mem.span(path_z), std.Io.Dir.path.delimiter);
+        while (dirs.next()) |dir| {
+            if (dir.len == 0) continue;
+            const full = try std.Io.Dir.path.join(vm.runtime.alloc, &.{ dir, cmd });
+            defer vm.runtime.alloc.free(full);
+
+            if (isExecutable(vm, full)) return .data(try vm.ownValueString(full));
+        }
+        return .data(Value.new.nil());
+    }
+
+    pub fn @"os.today"(vm: *VM) !HostResult {
+        const secs: u64 = @intCast(@divFloor(std.Io.Clock.real.now(vm.runtime.io).toMilliseconds(), 1000));
+        const day = std.time.epoch.EpochSeconds.getEpochDay(.{ .secs = secs });
+        const year_day = day.calculateYearDay();
+        const month_day = year_day.calculateMonthDay();
+        const text = try std.fmt.allocPrint(vm.runtime.alloc, "{d:0>4}-{d:0>2}-{d:0>2}", .{ year_day.year, month_day.month.numeric(), month_day.day_index + 1 });
+        return .data(try vm.adoptValueString(text));
+    }
+
+    pub fn @"os.arch"(vm: *VM) !HostResult {
+        return .data(try vm.ownValueString(@tagName(builtin.cpu.arch)));
+    }
+
+    pub fn @"os.tmpdir"(vm: *VM) !HostResult {
+        const names: []const [:0]const u8 = if (builtin.target.os.tag == .windows) &.{ "TMP", "TEMP" } else &.{"TMPDIR"};
+        for (names) |n| {
+            const val = std.c.getenv(n) orelse continue;
+            const dir = std.mem.span(val);
+            if (dir.len > 0) return .data(try vm.ownValueString(std.mem.trimEnd(u8, dir, "/")));
+        }
+        return .data(try vm.ownValueString(if (builtin.target.os.tag == .windows) "C:\\Windows\\Temp" else "/tmp"));
+    }
+
+    pub fn @"os.realpath"(vm: *VM, path: Args.string) !HostResult {
+        const expanded = expandPath(vm, vm.stringValue(@backingInt(path))) catch |err| return progErr(err);
+        defer vm.runtime.alloc.free(expanded);
+
+        const real = try Dir.cwd().realPathFileAlloc(vm.runtime.io, expanded, vm.runtime.alloc);
+        defer vm.runtime.alloc.free(real);
+
+        return .Ok(vm, try vm.ownValueString(real));
     }
 
     pub fn @"os.exists?"(vm: *VM, path: Args.string) !HostResult {
@@ -116,28 +174,30 @@ pub const Impl = struct {
     }
 
     pub fn @"file.read"(vm: *VM, self: Args.table) !HostResult {
-        const this = Value.new.table(@backingInt(self));
-        const handle = parseFileHandle(this, vm) catch |err| return progErr(err);
-
-        const path = try vm.runtime.alloc.dupe(u8, handle.path);
-        defer vm.runtime.alloc.free(path);
-
-        const depth = revo.vm.dispatch.gilDropForBlocking(vm);
-        errdefer revo.vm.dispatch.gilTakeAfterBlocking(vm, depth);
-
-        const st = try Dir.cwd().statFile(vm.runtime.io, path, .{});
-        if (st.size > max_read_size) return error.FileTooLarge;
-
-        const data = try Dir.cwd().readFileAlloc(
-            vm.runtime.io,
-            path,
-            vm.runtime.alloc,
-            .limited(max_read_size),
-        );
-
-        revo.vm.dispatch.gilTakeAfterBlocking(vm, depth);
-
+        const data = readAll(vm, self) catch |err| return switch (err) {
+            error.InvalidFile => progErr(err),
+            else => err,
+        };
         return .Ok(vm, try vm.adoptValueString(data));
+    }
+
+    pub fn @"file.lines"(vm: *VM, self: Args.table) !HostResult {
+        const data = readAll(vm, self) catch |err| return switch (err) {
+            error.InvalidFile => progErr(err),
+            else => err,
+        };
+        defer vm.runtime.alloc.free(data);
+
+        var out: std.ArrayList(Value) = .empty;
+        defer out.deinit(vm.runtime.alloc);
+
+        var it = std.mem.splitScalar(u8, data, '\n');
+        while (it.next()) |raw| {
+            // the empty piece after a last "\n" is not a line
+            if (it.peek() == null and raw.len == 0) break;
+            try out.append(vm.runtime.alloc, try vm.ownValueString(std.mem.trimEnd(u8, raw, "\r")));
+        }
+        return .Ok(vm, try vm.tableOfSlice(out.items));
     }
 
     pub fn @"file.write"(vm: *VM, self: Args.table, data: Args.string, append: Args.Optional(.bool, false), permissions: Args.Optional(.number, file_default)) !HostResult {
@@ -197,17 +257,24 @@ else
         .{ .name = "file.open", .f = root.host.defineVariadic(&.{.string}, open_fn) },
     };
 
+/// `{mode = :read}`, and nothing at all means `:read`
 fn openMode(args: []const Value, vm: *VM) !OpenMode {
     if (args.len < 2) return .r;
 
-    if (args[1].asAtom()) |a| {
+    const opts = args[1];
+    if (opts.asAtom()) |a| {
         if (a == revo.CoreAtoms.atomId(.nil) or a == revo.CoreAtoms.atomId(.none)) return .r;
         return error.InvalidMode;
     }
+    if (!opts.isTable()) return error.InvalidMode;
 
-    const name = if (args[1].asString()) |id| vm.stringValue(id) else return error.InvalidMode;
-
-    return open_modes.get(name) orelse error.InvalidMode;
+    const mode = vm.getField(opts, "mode") orelse return .r;
+    const a = mode.asAtom() orelse return error.InvalidMode;
+    if (a == revo.CoreAtoms.atomId(.nil) or a == revo.CoreAtoms.atomId(.undef)) return .r;
+    for (open_modes) |m| {
+        if (a == try vm.internAtom(m.name)) return m.mode;
+    }
+    return error.InvalidMode;
 }
 
 fn open_fn(args: []const Value, vm: *VM) !HostResult {
@@ -215,10 +282,7 @@ fn open_fn(args: []const Value, vm: *VM) !HostResult {
     const expanded = expandPath(vm, vm.stringValue(raw)) catch |err| return progErr(err);
     defer vm.runtime.alloc.free(expanded);
 
-    const mode = openMode(args, vm) catch {
-        const got = if (args[1].asString()) |id| vm.stringValue(id) else root.typeof(args[1], vm);
-        return .errType(1, "\"r\", \"w\" or \"a\"", got);
-    };
+    const mode = openMode(args, vm) catch return .errType(1, "{mode = :read | :write | :append}", root.typeof(args[1], vm));
 
     switch (mode) {
         .r => {
@@ -239,6 +303,31 @@ fn open_fn(args: []const Value, vm: *VM) !HostResult {
             return .Ok(vm, try wrapFile(vm, expanded));
         },
     }
+}
+
+/// the whole file, owned by the caller
+fn readAll(vm: *VM, self: Args.table) ![]u8 {
+    const this = Value.new.table(@backingInt(self));
+    const handle = try parseFileHandle(this, vm);
+
+    const path = try vm.runtime.alloc.dupe(u8, handle.path);
+    defer vm.runtime.alloc.free(path);
+
+    const depth = revo.vm.dispatch.gilDropForBlocking(vm);
+    errdefer revo.vm.dispatch.gilTakeAfterBlocking(vm, depth);
+
+    const st = try Dir.cwd().statFile(vm.runtime.io, path, .{});
+    if (st.size > max_read_size) return error.FileTooLarge;
+
+    const data = try Dir.cwd().readFileAlloc(
+        vm.runtime.io,
+        path,
+        vm.runtime.alloc,
+        .limited(max_read_size),
+    );
+
+    revo.vm.dispatch.gilTakeAfterBlocking(vm, depth);
+    return data;
 }
 
 fn selfPath(vm: *VM, self: anytype) ![]const u8 {
@@ -301,6 +390,13 @@ fn numPermissions(n: f64) !File.Permissions {
     if (!std.math.isFinite(n) or @floor(n) != n) return error.InvalidPermissions;
     const raw: PermTag = @intFromFloat(n);
     return @as(File.Permissions, @fromBackingInt(@intCast(raw)));
+}
+
+fn isExecutable(vm: *VM, path: []const u8) bool {
+    const st = Dir.cwd().statFile(vm.runtime.io, path, .{}) catch return false;
+    if (st.kind == .directory) return false;
+    Dir.cwd().access(vm.runtime.io, path, .{ .execute = true }) catch return false;
+    return true;
 }
 
 fn probe(vm: *VM, path: []const u8) !void {
@@ -389,6 +485,26 @@ fn makeStatTable(vm: *VM, stat: File.Stat) !Value {
 
 fn sourceForPath(comptime template: []const u8, path: []const u8) ![]u8 {
     return alloc.print(template, .{path});
+}
+
+test "os.today is an iso date" {
+    try testing.topTrue("os.today():len() == 10 and os.today():split('-'):len() == 3");
+    try testing.topTrue("number(os.today():split('-')[0])? >= 2026");
+}
+
+test "os.which, arch, tmpdir and realpath" {
+    try testing.topTrue("os.which(\"sh\") != :nil");
+    try testing.topTrue("os.which(\"/bin/sh\") == \"/bin/sh\"");
+    try testing.topTrue("os.which(\"definitely_not_a_command_zz\") == :nil");
+    try testing.topTrue("os.which(\"/tmp\") == :nil");
+    try testing.topTrue("os.arch():len() > 0");
+    try testing.topTrue("os.tmpdir():len() > 0");
+    try testing.topTrue("os.realpath(\"/tmp/../tmp/.\")? == os.realpath(\"/tmp\")?");
+    try testing.topTrue(
+        \\ match os.realpath("/nope/zz")
+        \\ | {:err, :FileNotFound} => :true
+        \\ | _ => :false
+    );
 }
 
 test "file.open/read reads file contents" {
@@ -499,6 +615,25 @@ test "os.readdir works with current directory" {
     try testing.topTrue(source);
 }
 
+test "file.lines splits on line breaks" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "l.txt", .data = "one\r\ntwo\n\nfour\n" });
+
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", alloc);
+    defer alloc.free(dir_path);
+    const file_path = try std.Io.Dir.path.join(alloc, &.{ dir_path, "l.txt" });
+    defer alloc.free(file_path);
+
+    const source = try sourceForPath(
+        \\ const ls = file.open('{s}')?:lines()?
+        \\ ls:len() == 4 and ls[0] == "one" and ls[2] == "" and ls[3] == "four"
+    , file_path);
+    defer alloc.free(source);
+
+    try testing.topTrue(source);
+}
+
 test "file.open w creates missing file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -509,7 +644,7 @@ test "file.open w creates missing file" {
     defer alloc.free(file_path);
 
     const source = try sourceForPath(
-        \\ const f = file.open('{s}', "w")?
+        \\ const f = file.open('{s}', {{mode = :write}})?
         \\ f:write("created")?
         \\ f:read()?
     , file_path);
@@ -529,7 +664,7 @@ test "file.open w truncates existing file" {
     defer alloc.free(file_path);
 
     const source = try alloc.print(
-        \\ file.open('{s}', "w")?:close()
+        \\ file.open('{s}', {{mode = :write}})?:close()
         \\ file.open('{s}')?:read()?
     , .{ file_path, file_path });
     defer alloc.free(source);
@@ -550,8 +685,8 @@ test "file.open a creates missing file and keeps existing content" {
     defer alloc.free(made);
 
     const source = try alloc.print(
-        \\ file.open('{s}', "a")?:close()
-        \\ file.open('{s}', "a")?:close()
+        \\ file.open('{s}', {{mode = :append}})?:close()
+        \\ file.open('{s}', {{mode = :append}})?:close()
         \\ file.open('{s}')?:read()?
     , .{ made, kept, kept });
     defer alloc.free(source);
@@ -570,7 +705,8 @@ test "file.open missing file in r mode is FileNotFound" {
 
 test "file.open unknown mode is a type error" {
     try testing.expectRuntimeError(
-        \\ file.open('/tmp/revo-fs-test-missing-12345', "x")
+        \\ const open = fn(opts) file.open('/tmp/revo-fs-test-missing-12345', opts)
+        \\ open({mode = :x})
     , .TypeError);
 }
 

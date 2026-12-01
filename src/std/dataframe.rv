@@ -3,17 +3,20 @@
 const testing = import("std:testing")
 
 const native: {
-  #* returns the length of the dataframe, ensuring column lengths are equal *#
+  #*
+    the length of the dataframe
+    - ensure column lengths are equal
+  *#
   len: fn(input: table<string, table<any>>) -> number,
-  #* returns the dataframe row at the given index *#
+  #* the row at an index *#
   row: fn(input: table<string, table<any>>, idx: number) -> table<string, any>,
-  #* selects only the given columns for a new dataframe, in the input order *#
+  #* only the given columns, in the input order *#
   select: fn(input: table<string, table<any>>, columns: table<string>) -> table<string, table<any>>,
-  #* maps a function over the rows to a new column with the given name *#
+  #* map a function over the rows into a new column *#
   map: fn(input: table<string, table<any>>, new_col: string, fn: function) -> table<string, table<any>>,
-  #* keeps only the rows where the function returns something truthy *#
+  #* keep only the rows where the function returns something truthy *#
   filter: fn(input: table<string, table<any>>, fn: function) -> table<string, table<any>>,
-  #* sorts the rows by the result of the given function *#
+  #* sort the rows by the result of the function *#
   sort: fn(input: table<string, table<any>>, fn: function) -> table<string, table<any>>,
 } = __internal_native("dataframe")
 

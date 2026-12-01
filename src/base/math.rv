@@ -1,14 +1,26 @@
 #* numeric math *#
 pub declare math = {
-  #* square root, errors if x is negative *#
+  #*
+    square root
+    - `nan` when `x` is negative
+  *#
   sqrt: fn(x: number) -> number,
-  #* min of all arguments, at least one required *#
+  #*
+    min of all arguments, at least one required
+    - a `nan` first argument wins, a later one is skipped
+  *#
   min: fn(first: number, args: number...) -> number,
-  #* max of all arguments, at least one required *#
+  #*
+    max of all arguments, at least one required
+    - a `nan` first argument wins, a later one is skipped
+  *#
   max: fn(first: number, args: number...) -> number,
   #* sine of x (x in radians) *#
   sin: fn(x: number) -> number,
-  #* arc-sine of x (x in radians) *#
+  #*
+    arc-sine of x (x in radians)
+    - `nan` when `x` is outside of -1 to 1
+  *#
   asin: fn(x: number) -> number,
   #* hyperbolic sine of x (x in radians) *#
   sinh: fn(x: number) -> number,
@@ -16,11 +28,17 @@ pub declare math = {
   asinh: fn(x: number) -> number,
   #* cosine of x (x in radians) *#
   cos: fn(x: number) -> number,
-  #* arc-cosine of x (x in radians) *#
+  #*
+    arc-cosine of x (x in radians)
+    - `nan` when `x` is outside of -1 to 1
+  *#
   acos: fn(x: number) -> number,
   #* hyperbolic cosine of x (x in radians) *#
   cosh: fn(x: number) -> number,
-  #* hyperbolic arc-cosine of x (x in radians) *#
+  #*
+    hyperbolic arc-cosine of x (x in radians)
+    - `nan` when `x` is below 1
+  *#
   acosh: fn(x: number) -> number,
   #* tangent of x (x in radians) *#
   tan: fn(x: number) -> number,
@@ -28,17 +46,31 @@ pub declare math = {
   atan: fn(x: number) -> number,
   #* hyperbolic tangent of x (x in radians) *#
   tanh: fn(x: number) -> number,
-  #* hyperbolic arc-tangent of x (x in radians) *#
+  #*
+    hyperbolic arc-tangent of x (x in radians)
+    - `inf` or `-inf` when `x` is 1 or -1
+    - `nan` when `x` is outside of -1 to 1
+  *#
   atanh: fn(x: number) -> number,
   #* arc-tangent of y and x (y and x in radians) *#
   atan2: fn(y: number, x: number) -> number,
   #* hypotenuse of sides x and y *#
   hypot: fn(x: number, y: number) -> number,
-  #* natural logarithm, panics if x <= 0 *#
+  #*
+    natural logarithm
+    - `-inf` when `x` is 0
+    - `nan` when `x` is negative
+  *#
   log: fn(x: number) -> number,
-  #* e raised to x *#
+  #*
+    e raised to x
+    - `inf` when it overflows
+  *#
   exp: fn(x: number) -> number,
-  #* test whether two values are close within the given number of decimal places *#
+  #*
+    are x and y close within the given number of decimal places?
+    - the tolerance is absolute, `10^-places`
+  *#
   close?: fn(x: number, y: number, places: number) -> bool,
   #* pi, 3.141592653589793 *#
   pi: fn() -> number,

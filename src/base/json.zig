@@ -1,12 +1,7 @@
 const Args = root.host.ArgTypes;
+const specs = @import("specs.zig");
 
 pub const Impl = struct {
-    pub fn encode(vm: *VM, data: Args.any, pretty: Args.Optional(.bool, false)) !HostResult {
-        const slice = try encodeAllocPretty(data, vm, pretty.value);
-        const result = try vm.adoptValueString(slice);
-        return HostResult.Ok(vm, result);
-    }
-
     pub fn decode(vm: *VM, source: Args.string) !HostResult {
         const str = vm.stringValue(@backingInt(source));
         var parsed = json.parseFromSlice(json.Value, vm.runtime.alloc, str, .{}) catch |err| {
@@ -18,7 +13,23 @@ pub const Impl = struct {
     }
 };
 
-pub const impls = root.host.impls(Impl).val;
+pub const impls: []const specs.Impl = root.host.impls(Impl).val ++ &[_]specs.Impl{
+    .{ .name = "encode", .f = root.host.defineVariadic(&.{.any}, encode) },
+};
+
+/// `json.encode(value, ?{pretty = :true})`
+fn encode(args: []const Value, vm: *VM) !HostResult {
+    if (args.len > 2) return .errArity(args.len, 2);
+
+    var pretty = false;
+    if (args.len == 2) {
+        if (!args[1].isTable()) return .errType(1, "{pretty: bool}", root.typeof(args[1], vm));
+        if (vm.getField(args[1], "pretty")) |p| pretty = !revo.isFalse(p);
+    }
+
+    const slice = try encodeAllocPretty(args[0], vm, pretty);
+    return HostResult.Ok(vm, try vm.adoptValueString(slice));
+}
 
 /// ret owned json string
 pub fn encodeAlloc(data: Value, vm: *VM) ![]const u8 {

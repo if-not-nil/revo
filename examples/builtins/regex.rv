@@ -1,4 +1,4 @@
-const re = import("std:re")
+use "std:re"
 
 # compile a pattern & gt a handle back
 let pat = re("l+")

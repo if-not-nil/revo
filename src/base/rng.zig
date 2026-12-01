@@ -16,6 +16,7 @@ pub const impls: []const specs.Impl = &.{
     .{ .name = "int", .f = host.defineVariadic(&.{ .resource, .number }, int) },
     .{ .name = "float", .f = host.define(&.{.resource}, float) },
     .{ .name = "pick", .f = host.define(&.{ .resource, .table }, pick) },
+    .{ .name = "shuffle", .f = host.define(&.{ .resource, .table }, shuffle) },
     .{ .name = "__gc", .f = host.define(&.{.resource}, gc) },
 };
 
@@ -61,6 +62,15 @@ fn pick(args: []const Value, vm: *VM) !HostResult {
     const items = (try vm.tables.get(args[1].asTable().?)).array.items;
     if (items.len == 0) return .data(Value.new.nil());
     return .data(items[p.random().uintLessThan(usize, items.len)]);
+}
+
+fn shuffle(args: []const Value, vm: *VM) !HostResult {
+    const p = prngOf(args[0], vm) orelse return .errType(0, "rng", root.typeof(args[0], vm));
+    const t = try vm.tables.get(args[1].asTable().?);
+    if (t.frozen) return .other("pub records are read-only");
+
+    p.random().shuffle(Value, t.array.items);
+    return .data(args[1]);
 }
 
 /// reads the cell directly, since at vm teardown the module lookup is already gone

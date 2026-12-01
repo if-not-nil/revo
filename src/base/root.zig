@@ -92,10 +92,17 @@ pub const chan_impls: []const specs.Impl = &.{
     .{ .name = "__call", .f = host.defineVariadic(&[_]host.ParamType{.any}, chan_new) },
     .{ .name = "send", .f = host.define(&[_]host.ParamType{ .resource, .any }, chan_send) },
     .{ .name = "recv", .f = host.define(&[_]host.ParamType{.resource}, chan_recv) },
+    .{ .name = "close", .f = host.define(&[_]host.ParamType{.resource}, chan_close) },
+    .{ .name = "closed?", .f = host.define(&[_]host.ParamType{.resource}, chan_closed) },
+    .{ .name = "select", .f = host.define(&[_]host.ParamType{.table}, chan_select) },
+    .{ .name = "timeout", .f = host.define(&[_]host.ParamType{.number}, chan_timeout) },
 };
 
 pub const fiber_impls: []const specs.Impl = &.{
     .{ .name = "join", .f = host.define(&[_]host.ParamType{.resource}, join) },
+    .{ .name = "cancel", .f = host.define(&[_]host.ParamType{.resource}, fiber_cancel) },
+    .{ .name = "done?", .f = host.define(&[_]host.ParamType{.resource}, fiber_done) },
+    .{ .name = "current", .f = host.define(&[_]host.ParamType{}, fiber_current) },
 };
 
 pub const os_module_impls: []const specs.Impl = &.{
@@ -426,8 +433,62 @@ pub fn chan_new(args: []const Value, vm: *VM) !host.HostResult {
 
 pub fn chan_send(args: []const Value, vm: *VM) !host.HostResult {
     const cid = vm.handleId(args[0], .chan) orelse return .errType(0, "chan", typeof(args[0], vm));
-    try vm.sched.channelSend(cid, args[1]);
+    vm.sched.channelSend(vm, cid, args[1]) catch |err| switch (err) {
+        error.ChannelClosed => return host.HostResult.Err(vm, "Closed"),
+        else => return err,
+    };
     return host.HostResult.coreAtom(.ok);
+}
+
+pub fn chan_close(args: []const Value, vm: *VM) !host.HostResult {
+    const cid = vm.handleId(args[0], .chan) orelse return .errType(0, "chan", typeof(args[0], vm));
+    const closed_err = try vm.resultTable(.err, try vm.atomValue("Closed"));
+    _ = try vm.sched.channelClose(vm, cid, closed_err);
+    return .data(args[0]);
+}
+
+pub fn chan_closed(args: []const Value, vm: *VM) !host.HostResult {
+    const cid = vm.handleId(args[0], .chan) orelse return .errType(0, "chan", typeof(args[0], vm));
+    return ._bool(try vm.sched.channelClosed(cid));
+}
+
+pub fn chan_select(args: []const Value, vm: *VM) !host.HostResult {
+    const items = (try vm.tables.get(args[0].asTable().?)).array.items;
+    if (items.len == 0 or items.len > revo.vm.VM.Fiber.SelectSet.max) return .errType(0, "table of 1 to 8 chans", "table of the wrong size");
+
+    var ids: [revo.vm.VM.Fiber.SelectSet.max]usize = undefined;
+    var handles: [revo.vm.VM.Fiber.SelectSet.max]Value = undefined;
+    for (items, 0..) |item, i| {
+        ids[i] = vm.handleId(item, .chan) orelse return .errType(0, "table of chans", typeof(item, vm));
+        handles[i] = item;
+    }
+
+    const picked = try vm.sched.channelSelect(vm, ids[0..items.len], handles[0..items.len]);
+    if (picked) |value| return .data(value);
+    return .parked();
+}
+
+pub fn chan_timeout(args: []const Value, vm: *VM) !host.HostResult {
+    const ms: u64 = host.numToInt(u64, args[0].asNumOpt().?) orelse return .errType(0, "non-negative integer", typeof(args[0], vm));
+    const cid = try vm.sched.channelTimeout(&vm.tables, ms, vm.schedNowMonotonicNs());
+    return .data(try vm.idHandle(.chan, cid));
+}
+
+pub fn fiber_cancel(args: []const Value, vm: *VM) !host.HostResult {
+    const fid = vm.handleId(args[0], .fiber) orelse return .errType(0, "fiber", typeof(args[0], vm));
+    const cancelled = try vm.resultTable(.err, try vm.atomValue("Cancelled"));
+    return ._bool(try vm.sched.cancelFiber(fid, cancelled));
+}
+
+pub fn fiber_done(args: []const Value, vm: *VM) !host.HostResult {
+    const fid = vm.handleId(args[0], .fiber) orelse return .errType(0, "fiber", typeof(args[0], vm));
+    if (fid >= vm.sched.fibers.items.len) return ._bool(true);
+    return ._bool(vm.sched.fibers.items[fid].state == .dead);
+}
+
+pub fn fiber_current(args: []const Value, vm: *VM) !host.HostResult {
+    _ = args;
+    return .data(try vm.idHandle(.fiber, vm.sched.currentID()));
 }
 
 pub fn chan_recv(args: []const Value, vm: *VM) !host.HostResult {

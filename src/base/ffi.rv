@@ -1,13 +1,19 @@
 #* dynamic c calls *#
 pub declare ffi = {
-  #* open a shared library, returns a handle *#
+  #* open a shared library *#
   load: fn(path: string) -> any,
-  #* declare a c function, call the handle: return type + arg types as atoms *#
-  func: fn(lib: any, name: string, ret: atom, args: table) -> any,
-  #* declare a variadic c function: fixed prefix types + total count *#
-  varfunc: fn(lib: any, name: string, ret: atom, fixed: table, total: number) -> any,
+  #*
+    declare a c function
+    `ret` and `args` are c types as atoms
+  *#
+  func: fn(lib: any, name: string, ret: atom, args: table<atom>) -> any,
+  #*
+    declare a variadic c function
+    `fixed` is the types of the fixed prefix, `total` the argument count
+  *#
+  varfunc: fn(lib: any, name: string, ret: atom, fixed: table<atom>, total: number) -> any,
   #* every symbol name in the library *#
-  symbols: fn(lib: any) -> table,
+  symbols: fn(lib: any) -> table<string>,
   #* errno from the last ffi call on this vm *#
   errno: fn() -> number,
 }

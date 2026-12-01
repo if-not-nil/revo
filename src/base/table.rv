@@ -1,85 +1,87 @@
-#* global table helpers, calllable as `{1, 2}:at(0)` and `table.at({1, 2}, 0)` *#
+#*
+  global table helpers
+  calllable as `{1, 2}:at(0)` and `table.at({1, 2}, 0)`
+*#
 pub declare table = {
-  #*
-  gets value without metamethods
-  returns :undef if key missing
-  *#
+  #* get a value without metamethods *#
   rawget: fn(self: table, key: any) -> any | :undef,
   #*
-  gets array element at 0-based index, metatable-ignoring
-  returns :undef when out of range
+    the array element at a 0-based index, metatable-ignoring
+    - out of range, negative too, is `:undef`
   *#
   at: fn<T>(self: table<T>, index: number) -> T | :undef,
-  #*
-  whether a 0-based index holds an array element, metatable-ignoring
-  *#
+  #* does the 0-based index hold an array element? ignores the metatable *#
   at?: fn(self: table, index: number) -> bool,
-  #*
-  gets map value, metatable-ignoring
-  returns :undef if key missing
-  *#
+  #* the map value of a key, metatable-ignoring *#
   key: fn<V>(self: table<V>, key: any) -> V | :undef,
-  #* the array part's last element *#
-  last: fn(self: table) -> any,
-  #* whether a key exists, metatable-ignoring *#
+  #* the last element of the array part *#
+  last: fn<T>(self: table<T>) -> T | :undef,
+  #* does the key exist? ignores the metatable *#
   has_key?: fn(self: table, key: any) -> bool,
-  #* sets value without metamethods *#
+  #* set a value without metamethods *#
   rawset: fn(self: table, key: any, value: any) -> table,
-  #* sets the metatable of the table, `:undef` clears it *#
+  #* set the metatable, `:undef` clears it *#
   set_meta: fn(self: table, meta: :undef|table) -> table,
-  #* makes the table read-only. you probably won't need it, it's mostly for pub records *#
+  #* make the table read-only. you probably won't need it, it's mostly for pub records *#
   freeze: fn<T>(self: T) -> T,
-  #* whether the table is frozen (see `freeze`) *#
+  #* is the table frozen? (see `freeze`) *#
   frozen?: fn(self: {}) -> bool,
-  #* removes every entry in-place and keeps the metatable and frozen-ness *#
+  #* remove every entry in-place and keep the metatable and frozen-ness *#
   clear: fn<T>(self: T) -> T,
-  #* whether the table is an `{:ok, v}` result *#
+  #* is the table an `{:ok, v}` result? *#
   ok?: fn(self: table) -> bool,
-  #* whether the table is an `{:err, e}` result *#
+  #* is the table an `{:err, e}` result? *#
   err?: fn(self: table) -> bool,
-  #* returns metatable of value or :undef *#
   get_meta: fn(self: table) -> table | :undef,
-  #* unwraps result, panics if not :ok *#
+  #* panic if not :ok *#
   unwrap: fn<T>(self: {:ok, T} | table) -> T,
-  #* extracts error from result, panics if not :err *#
+  #* panic if not :err *#
   unwrap_err: fn<T>(self: {:err, T} | table) -> T,
-  #* inserts value at position, shifting elements right *#
+  #* insert a value at a position and shift elements right *#
   insert: fn<T>(self: table<T>, pos: number, value: T) -> :ok,
-  #* inserts elements as last *#
+  #* append elements *#
   push: fn(self: table, values: any...) -> table,
-  #* removes and returns the last array element, or :undef if empty *#
+  #* remove the last array element *#
   pop: fn<T>(self: table<T>) -> T | :undef,
-  #* removes element at position or key, returns removed value *#
+  #*
+    remove the element at a position or key
+    - an error when it isn't there
+  *#
   remove: fn<T>(self: table<T>, key: any) -> T,
-  #* returns all keys as table (array indices + hash keys) *#
+  #* all keys (array indices + hash keys) *#
   keys: fn<K, V>(self: table<K, V>) -> table<K>,
-  #* returns all values as table *#
   values: fn<K, V>(self: table<K, V>) -> table<V>,
-  #* creates shallow copy of table *#
+  #* a shallow copy *#
   copy: fn<T>(self: table<T>) -> table<T>,
   #*
-  merges second table into first
-  later values overwrite earlier ones
+    merge the second table into the first
+    later values overwrite earlier ones
   *#
   merge: fn<K, V>(self: table<K, V>, other: table<K, V>) -> table<K, V>,
-  #* sorts the array part in place, by key(element) when you pass one *#
+  #* sort the array part in place, by key(element) when you pass one *#
   sort: fn<T>(self: table<T>, ?key: function) -> table<T>,
-  #* reverses table array part in place *#
+  #* reverse the array part in place *#
   reverse: fn<T>(self: table<T>) -> table<T>,
-  #* checks if the array part holds a value *#
+  #* does the array part hold the value? *#
   has?: fn(self: table, value: any) -> bool,
-  #* returns total length of table (array part + keyed entries) *#
+  #* the total length (array part + keyed entries) *#
   len: fn(self: table) -> number,
-  #* returns length of table array part only *#
+  #* the array part only *#
   alen: fn(self: table) -> number,
-  #* returns length of table keyed entries only *#
+  #* the keyed entries only *#
   klen: fn(self: table) -> number,
-  #* reports whether the table holds no entries at all *#
+  #* does the table hold no entries at all? *#
   empty?: fn(self: table) -> bool,
-  #* creates a deep copy of the table, duplicating nested tables (cycles map to their in-progress copy) *#
+  #* a deep copy that duplicates nested tables (cycles map to their in-progress copy) *#
   deep_copy: fn<T>(self: table<T>) -> table<T>,
-  #* applies fn to the value at key (missing reads as :nil) and stores the result back, returns self *#
+  #*
+    apply fn to the value at key (missing is :nil)
+    store the result back
+  *#
   update: fn<T>(self: table<T>, key: any, fn: function) -> table<T>,
-  #* repeats table array part n times *#
+  #*
+    repeat the array part n times
+    - 0 gives an empty table
+  *#
   repeat: fn<T>(self: table<T>, n: number) -> table<T>,
 }

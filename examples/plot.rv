@@ -60,18 +60,9 @@ end do
       |> append(data, _)
 end
 
-const {min, max} = iter.reduce(
-  data,
-  fn(acc, row) iter.reduce(
-    row,
-    fn(rowacc, num) {
-      math.min(rowacc[0], num),
-      math.max(rowacc[1], num)
-    },
-    acc
-  ),
-  {1000000, -1000000}
-)
+const values = data:flatten():collect()
+const min = values:min() orelse 1000000
+const max = values:max() orelse -1000000
 
 const padding = 5
 const width = 800

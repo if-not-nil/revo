@@ -38,7 +38,7 @@ pub const Impl = struct {
             if (vm.compare(v, needle) == .eq) return .data(idx);
         }
 
-        return .coreAtom(.undef);
+        return .coreAtom(.nil);
     }
 
     pub fn each(vm: *VM, obj: Args.any, f: Args.function) !HostResult {
@@ -120,6 +120,9 @@ pub const impls: []const specs.Impl = root.host.impls(Impl).val ++ &[_]specs.Imp
     .{ .name = "join", .f = root.host.defineVariadic(&.{.any}, join_fn) },
     .{ .name = "flatten", .f = root.host.define(&.{.any}, plainFn(.flat_map)) },
     .{ .name = "unique", .f = root.host.define(&.{.any}, uniqueFn) },
+    .{ .name = "chain", .f = root.host.defineVariadic(&.{.any}, chain_fn) },
+    .{ .name = "min", .f = root.host.defineVariadic(&.{.any}, extremeFn(.lt)) },
+    .{ .name = "max", .f = root.host.defineVariadic(&.{.any}, extremeFn(.gt)) },
 };
 
 fn join_fn(args: []const Value, vm: *VM) !HostResult {
@@ -182,6 +185,7 @@ fn uniqueNext(st_id: mem.TableID, vm: *VM) !HostResult {
     }
 }
 
+/// todo: don't
 const Kind = enum(usize) {
     seq,
     map,
@@ -194,6 +198,7 @@ const Kind = enum(usize) {
     flat_map,
     range,
     unique,
+    chain,
 };
 
 /// `a..b` and `a..s..b` compile to this
@@ -252,6 +257,54 @@ pub fn zip_fn(args: []const Value, vm: *VM) !HostResult {
     return .data(Value.new.table(it_id));
 }
 
+fn chain_fn(args: []const Value, vm: *VM) !HostResult {
+    if (args.len < 1) return .errArity(args.len, 1);
+    var ups = try std.ArrayList(Value).initCapacity(vm.runtime.alloc, args.len);
+    defer ups.deinit(vm.runtime.alloc);
+
+    for (args) |a| {
+        const w = (try toCallable(vm, a)) orelse
+            return .errType(0, "iterable", typeof(a, vm));
+        try ups.append(vm.runtime.alloc, w);
+    }
+
+    const up_table = try vm.tableOfSlice(ups.items);
+    const it_id = try makeIterator(vm, .chain);
+
+    try putState(vm, it_id, .up, up_table);
+    return .data(Value.new.table(it_id));
+}
+
+/// the first element that no later one beats
+/// by `key(element)` when given
+fn extremeFn(comptime want: std.math.Order) root.host.HostFn {
+    return struct {
+        fn f(args: []const Value, vm: *VM) anyerror!HostResult {
+            if (args.len > 2) return .errArity(args.len, 2);
+            if (args.len == 2 and !args[1].isFunction()) return .errType(1, "function", typeof(args[1], vm));
+            const st_id = toState(vm, args[0]) catch
+                return .errType(0, "iterable", typeof(args[0], vm));
+
+            var best: Value = undefined;
+            var best_key: Value = undefined;
+            var have = false;
+            var v: Value = undefined;
+            var idx: Value = undefined;
+
+            while (try pullStep(vm, st_id, &v, &idx)) {
+                const k = if (args.len == 2) try vm.callFunctionParts(args[1], null, &[_]Value{v}, null) else v;
+                if (!have or vm.compare(k, best_key) == want) {
+                    best = v;
+                    best_key = k;
+                    have = true;
+                }
+            }
+            if (!have) return .data(revo.Value.new.core(.nil));
+            return .data(best);
+        }
+    }.f;
+}
+
 pub fn count_fn(args: []const Value, vm: *VM) !HostResult {
     if (args.len < 1 or args.len > 2) return .errArity(args.len, 1);
     const st_id = toState(vm, args[0]) catch
@@ -285,6 +338,7 @@ fn iteratorNext(args: []const Value, vm: *VM) !HostResult {
         .flat_map => flatMapNext(table_id, vm),
         .range => rangeNext(table_id, vm),
         .unique => uniqueNext(table_id, vm),
+        .chain => chainNext(table_id, vm),
     };
 }
 
@@ -415,6 +469,23 @@ fn flatMapNext(st_id: mem.TableID, vm: *VM) !HostResult {
             continue;
         }
         return .data(val);
+    }
+}
+
+fn chainNext(st_id: mem.TableID, vm: *VM) !HostResult {
+    while (true) {
+        const st = try vm.tables.get(st_id);
+        const ups = (st.getRawAtom(revo.CoreAtoms.up.atomId(), vm) orelse return .data(revo.Value.new.core(.done))).asTable().?;
+        const pos: usize = @intFromFloat((st.getRawAtom(revo.CoreAtoms.pos.atomId(), vm) orelse Value.new.num(0)).asNumOpt().?);
+
+        const items = (try vm.tables.get(ups)).array.items;
+        if (pos >= items.len) return .data(revo.Value.new.core(.done));
+
+        const val = try vm.callFunctionParts(items[pos], null, &.{}, null);
+        if (!isDone(val)) return .data(val);
+
+        const st2 = try vm.tables.get(st_id);
+        try st2.putRawAtom(revo.CoreAtoms.pos.atomId(), Value.new.num(@as(f64, @floatFromInt(pos + 1))), vm);
     }
 }
 
@@ -874,7 +945,7 @@ test "iter join, index_of, flatten and unique" {
     try testing.topTrue("{1, 2, 3}:join() == \"123\"");
     try testing.topTrue("iter.join({}, \",\") == \"\"");
     try testing.topNumber("{5, 7}:index_of(7)", 1);
-    try testing.topAtom("{5, 7}:index_of(9)", "undef");
+    try testing.topAtom("{5, 7}:index_of(9)", "nil");
     try testing.topTrue("{1, {2, 3}, 4}:flatten():collect() == {1, 2, 3, 4}");
     try testing.topTrue("{\"ab\", {1}}:flatten():collect() == {\"ab\", 1}");
     try testing.topTrue("{1, 2, 1, 3, 2}:unique():collect() == {1, 2, 3}");

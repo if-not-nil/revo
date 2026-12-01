@@ -35,6 +35,15 @@ for x in 0..3..10 do print(x) end
 iter.reduce(1..6, fn(a, b) a * b, 1)
 # 120
 
+iter.chain({1, 2}, 5..8, "hi"):collect()
+# {1, 2, 5, 6, 7, "h", "i"}
+
+{"pear", "fig", "banana"}:min(fn(w) len(w))
+# "fig"
+
+{"pear", "fig", "banana"}:max(fn(w) len(w))
+# "banana"
+
 #
 # custom object with an __iter metamethod
 #

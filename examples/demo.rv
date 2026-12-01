@@ -318,6 +318,17 @@ fn fibers() do
   ch:send(2)
   print(ch:recv())
   print(ch:recv())
+
+  # closing a channel ends it, whats buffered still comes out and then its :undef
+  const last = chan(1)
+  last:send("last")
+  last:close()
+  print(last:recv(), last:recv(), last:closed?())
+
+  # select waits for whichever channel has something first and gives {chan, value}
+  # `chan.timeout(ms)` is a channel that sends once (so a select can give up )
+  const quiet = chan()
+  print(chan.select({quiet, chan.timeout(10)})[1])
 end
 
 

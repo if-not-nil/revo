@@ -16,9 +16,7 @@ const native: {
 pub type Format = :gzip | :zlib | :deflate | :zstd | :lzma | :xz
 
 #*
-compresses data in a format
-
-```repl
+```
 rεvo > const compress = import("std:compress")
 rεvo > "hi" |> compress.encode(:gzip) |> unwrap() |> compress.decode(:gzip)
 {:ok, "hi"}
@@ -33,7 +31,6 @@ pub fn encode(data: string, format: Format) -> !string do
   | _ => panic("format #{format} is unsupported for encoding")
 end
 
-#* decompresses data in a format *#
 pub fn decode(data: string, format: Format) -> !string do
   match format
   | :gzip => native.gzip_decompress(data)

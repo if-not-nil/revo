@@ -83,3 +83,74 @@ test "spawn requires a call" {
     try t.expectCompileError("spawn fn() 42", .UnsupportedSyntax);
     try t.expectCompileError("spawn 42", .UnsupportedSyntax);
 }
+
+test "closing a chan" {
+    try t.topTrue(
+        \\ const c = chan(2)
+        \\ c:send(1)
+        \\ c:send(2)
+        \\ c:close()
+        \\ c:closed?() and c:recv() == 1 and c:recv() == 2 and c:recv() == :undef
+    );
+    try t.topTrue(
+        \\ const c = chan()
+        \\ c:close()
+        \\ match c:send(1)
+        \\ | {:err, :Closed} => :true
+        \\ | _ => :false
+    );
+    // parked wakes with :undef
+    try t.topTrue(
+        \\ const c = chan()
+        \\ const waiter = spawn c:recv()
+        \\ sleep(2)
+        \\ c:close()
+        \\ waiter:join() == :undef
+    );
+}
+
+test "chan select and timeout" {
+    try t.topString(
+        \\ const a = chan()
+        \\ const b = chan()
+        \\ const send_later = fn() do
+        \\   sleep(2)
+        \\   b:send("hi")
+        \\ end
+        \\ spawn send_later()
+        \\ const got = chan.select({a, b})
+        \\ if got[0] == b got[1] else "wrong chan"
+    , "hi");
+    try t.topTrue(
+        \\ const a = chan()
+        \\ const got = chan.select({a, chan.timeout(5)})
+        \\ got[1] == :ok
+    );
+    // something already there is picked without parking
+    try t.topNumber(
+        \\ const a = chan(1)
+        \\ a:send(7)
+        \\ chan.select({chan(), a})[1]
+    , 7);
+}
+
+test "fiber cancel, done? and current" {
+    try t.topTrue(
+        \\ const sleeper = spawn sleep(100000)
+        \\ sleep(2)
+        \\ const woke = sleeper:cancel()
+        \\ const out = sleeper:join()
+        \\ const again = sleeper:cancel()
+        \\ woke and sleeper:done?() and not again and (match out | {:err, :Cancelled} => :true | _ => :false)
+    );
+    try t.topTrue(
+        \\ const c = chan()
+        \\ const waiter = spawn c:recv()
+        \\ sleep(2)
+        \\ waiter:cancel()
+        \\ match waiter:join()
+        \\ | {:err, :Cancelled} => :true
+        \\ | _ => :false
+    );
+    try t.topTrue("not fiber.current():done?()");
+}
