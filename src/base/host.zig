@@ -234,6 +234,10 @@ pub const HostResult = union(enum) {
         return .{ .err = .{ .other = message } };
     }
 
+    pub fn skill(err: anyerror) HostResult {
+        return other(@errorName(err));
+    }
+
     pub fn panic() HostResult {
         return .{ .err = .{ .other = "panic" } };
     }

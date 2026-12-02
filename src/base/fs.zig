@@ -9,7 +9,6 @@ const open_modes = [_]struct { name: []const u8, mode: OpenMode }{
 };
 
 const dir_default: f64 = if (builtin.target.os.tag == .windows) 0 else 0o777;
-const file_default: f64 = if (builtin.target.os.tag == .windows) 0 else 0o666;
 
 pub const Impl = struct {
     pub const @"os.readdir" = readdirImpl(Args.string);
@@ -27,7 +26,7 @@ pub const Impl = struct {
 
         // a name with a slash is a path and PATH isnt searched for it
         if (std.mem.findScalar(u8, cmd, '/') != null) {
-            const expanded = expandPath(vm, cmd) catch |err| return progErr(err);
+            const expanded = expandPath(vm, cmd) catch |err| return .skill(err);
             defer vm.runtime.alloc.free(expanded);
 
             if (!isExecutable(vm, expanded)) return .data(Value.new.nil());
@@ -51,7 +50,12 @@ pub const Impl = struct {
         const day = std.time.epoch.EpochSeconds.getEpochDay(.{ .secs = secs });
         const year_day = day.calculateYearDay();
         const month_day = year_day.calculateMonthDay();
-        const text = try std.fmt.allocPrint(vm.runtime.alloc, "{d:0>4}-{d:0>2}-{d:0>2}", .{ year_day.year, month_day.month.numeric(), month_day.day_index + 1 });
+        const text = try std.fmt.allocPrint(
+            vm.runtime.alloc,
+            "{d:0>4}-{d:0>2}-{d:0>2}",
+            .{ year_day.year, month_day.month.numeric(), month_day.day_index + 1 },
+        );
+
         return .data(try vm.adoptValueString(text));
     }
 
@@ -60,7 +64,12 @@ pub const Impl = struct {
     }
 
     pub fn @"os.tmpdir"(vm: *VM) !HostResult {
-        const names: []const [:0]const u8 = if (builtin.target.os.tag == .windows) &.{ "TMP", "TEMP" } else &.{"TMPDIR"};
+        const names: []const [:0]const u8 =
+            if (builtin.target.os.tag == .windows)
+                &.{ "TMP", "TEMP" }
+            else
+                &.{"TMPDIR"};
+
         for (names) |n| {
             const val = std.c.getenv(n) orelse continue;
             const dir = std.mem.span(val);
@@ -70,7 +79,7 @@ pub const Impl = struct {
     }
 
     pub fn @"os.realpath"(vm: *VM, path: Args.string) !HostResult {
-        const expanded = expandPath(vm, vm.stringValue(@backingInt(path))) catch |err| return progErr(err);
+        const expanded = expandPath(vm, vm.stringValue(@backingInt(path))) catch |err| return .skill(err);
         defer vm.runtime.alloc.free(expanded);
 
         const real = try Dir.cwd().realPathFileAlloc(vm.runtime.io, expanded, vm.runtime.alloc);
@@ -80,7 +89,7 @@ pub const Impl = struct {
     }
 
     pub fn @"os.exists?"(vm: *VM, path: Args.string) !HostResult {
-        const expanded = expandPath(vm, vm.stringValue(@backingInt(path))) catch |err| return progErr(err);
+        const expanded = expandPath(vm, vm.stringValue(@backingInt(path))) catch |err| return .skill(err);
         defer vm.runtime.alloc.free(expanded);
 
         probe(vm, expanded) catch |err| switch (err) {
@@ -92,7 +101,7 @@ pub const Impl = struct {
     }
 
     pub fn @"os.remove"(vm: *VM, path: Args.string, recursive: Args.Optional(.bool, false)) !HostResult {
-        const expanded = expandPath(vm, vm.stringValue(@backingInt(path))) catch |err| return progErr(err);
+        const expanded = expandPath(vm, vm.stringValue(@backingInt(path))) catch |err| return .skill(err);
         defer vm.runtime.alloc.free(expanded);
 
         if (recursive.value) {
@@ -111,8 +120,13 @@ pub const Impl = struct {
         return .Ok(vm, revo.Value.new.core(.ok));
     }
 
-    pub fn @"os.mkdir"(vm: *VM, path: Args.string, parents: Args.Optional(.bool, false), permissions: Args.Optional(.number, dir_default)) !HostResult {
-        const expanded = expandPath(vm, vm.stringValue(@backingInt(path))) catch |err| return progErr(err);
+    pub fn @"os.mkdir"(
+        vm: *VM,
+        path: Args.string,
+        parents: Args.Optional(.bool, false),
+        permissions: Args.Optional(.number, dir_default),
+    ) !HostResult {
+        const expanded = expandPath(vm, vm.stringValue(@backingInt(path))) catch |err| return .skill(err);
         defer vm.runtime.alloc.free(expanded);
 
         const perms = numPermissions(permissions.value) catch return .errType(1, "integer permissions", "number");
@@ -127,7 +141,7 @@ pub const Impl = struct {
     }
 
     pub fn @"os.touch"(vm: *VM, path: Args.string) !HostResult {
-        const expanded = expandPath(vm, vm.stringValue(@backingInt(path))) catch |err| return progErr(err);
+        const expanded = expandPath(vm, vm.stringValue(@backingInt(path))) catch |err| return .skill(err);
         defer vm.runtime.alloc.free(expanded);
 
         if (probe(vm, expanded)) {
@@ -149,9 +163,9 @@ pub const Impl = struct {
     }
 
     pub fn @"os.copy"(vm: *VM, src: Args.string, dst: Args.string) !HostResult {
-        const from = expandPath(vm, vm.stringValue(@backingInt(src))) catch |err| return progErr(err);
+        const from = expandPath(vm, vm.stringValue(@backingInt(src))) catch |err| return .skill(err);
         defer vm.runtime.alloc.free(from);
-        const to = expandPath(vm, vm.stringValue(@backingInt(dst))) catch |err| return progErr(err);
+        const to = expandPath(vm, vm.stringValue(@backingInt(dst))) catch |err| return .skill(err);
         defer vm.runtime.alloc.free(to);
 
         const st = try Dir.cwd().statFile(vm.runtime.io, from, .{});
@@ -163,9 +177,9 @@ pub const Impl = struct {
     }
 
     pub fn @"os.rename"(vm: *VM, old_path: Args.string, new_path: Args.string) !HostResult {
-        const old = expandPath(vm, vm.stringValue(@backingInt(old_path))) catch |err| return progErr(err);
+        const old = expandPath(vm, vm.stringValue(@backingInt(old_path))) catch |err| return .skill(err);
         defer vm.runtime.alloc.free(old);
-        const new = expandPath(vm, vm.stringValue(@backingInt(new_path))) catch |err| return progErr(err);
+        const new = expandPath(vm, vm.stringValue(@backingInt(new_path))) catch |err| return .skill(err);
         defer vm.runtime.alloc.free(new);
 
         try Dir.cwd().rename(old, Dir.cwd(), new, vm.runtime.io);
@@ -173,17 +187,17 @@ pub const Impl = struct {
         return .Ok(vm, revo.Value.new.core(.ok));
     }
 
-    pub fn @"file.read"(vm: *VM, self: Args.table) !HostResult {
+    pub fn @"file.read"(vm: *VM, self: Args.resource) !HostResult {
         const data = readAll(vm, self) catch |err| return switch (err) {
-            error.InvalidFile => progErr(err),
+            error.InvalidFile, error.Closed => try stateErr(vm, err),
             else => err,
         };
         return .Ok(vm, try vm.adoptValueString(data));
     }
 
-    pub fn @"file.lines"(vm: *VM, self: Args.table) !HostResult {
+    pub fn @"file.lines"(vm: *VM, self: Args.resource) !HostResult {
         const data = readAll(vm, self) catch |err| return switch (err) {
-            error.InvalidFile => progErr(err),
+            error.InvalidFile, error.Closed => try stateErr(vm, err),
             else => err,
         };
         defer vm.runtime.alloc.free(data);
@@ -200,50 +214,50 @@ pub const Impl = struct {
         return .Ok(vm, try vm.tableOfSlice(out.items));
     }
 
-    pub fn @"file.write"(vm: *VM, self: Args.table, data: Args.string, append: Args.Optional(.bool, false), permissions: Args.Optional(.number, file_default)) !HostResult {
-        const this = Value.new.table(@backingInt(self));
-        const handle = parseFileHandle(this, vm) catch |err| return progErr(err);
-        const perms = numPermissions(permissions.value) catch return .errType(2, "integer permissions", "number");
+    pub fn @"file.write"(vm: *VM, self: Args.resource, data: Args.string, append: Args.Optional(.bool, false)) !HostResult {
+        const h = openHandle(vm, self) catch |err| return stateErr(vm, err);
+        if (!h.writable) return stateErr(vm, error.NotWritable);
 
-        const path = try vm.runtime.alloc.dupe(u8, handle.path);
-        defer vm.runtime.alloc.free(path);
+        const fd = h.fd.?;
         const text = try vm.runtime.alloc.dupe(u8, vm.stringValue(@backingInt(data)));
         defer vm.runtime.alloc.free(text);
 
         const depth = revo.vm.dispatch.gilDropForBlocking(vm);
         errdefer revo.vm.dispatch.gilTakeAfterBlocking(vm, depth);
 
+        var at: u64 = 0;
         if (append.value) {
-            const file = Dir.cwd().openFile(vm.runtime.io, path, .{ .mode = .read_write }) catch |err| switch (err) {
-                error.FileNotFound => try Dir.cwd().createFile(vm.runtime.io, path, .{
-                    .truncate = false,
-                    .permissions = perms,
-                }),
-                else => return err,
-            };
-            defer file.close(vm.runtime.io);
-
-            const st = try file.stat(vm.runtime.io);
-            try file.writePositionalAll(vm.runtime.io, text, st.size);
+            at = try fd.length(vm.runtime.io);
         } else {
-            try Dir.cwd().writeFile(vm.runtime.io, .{
-                .sub_path = path,
-                .data = text,
-                .flags = .{ .permissions = perms },
-            });
+            try fd.setLength(vm.runtime.io, 0);
         }
+        try fd.writePositionalAll(vm.runtime.io, text, at);
 
         revo.vm.dispatch.gilTakeAfterBlocking(vm, depth);
 
         return .Ok(vm, Value.new.num(text.len));
     }
 
-    pub const @"file.stat" = statImpl(Args.table);
+    pub const @"file.stat" = statImpl(Args.resource);
 
-    pub fn @"file.close"(vm: *VM, self: Args.table) !HostResult {
-        const this = Value.new.table(@backingInt(self));
-        _ = parseFileHandle(this, vm) catch |err| return progErr(err);
+    pub fn @"file.close"(vm: *VM, self: Args.resource) !HostResult {
+        const h = handleOf(vm, self) orelse return .skill(error.InvalidFile);
+        if (h.fd) |fd| fd.close(vm.runtime.io);
+        h.fd = null;
         return .Ok(vm, revo.Value.new.core(.ok));
+    }
+
+    /// at vm teardown the module lookup is already gone so it reads the cell directly
+    pub fn @"file.__gc"(vm: *VM, self: Args.resource) !HostResult {
+        const cell = vm.resources.get(@backingInt(self)) catch return .data(Value.new.core(.ok));
+        const h: *Handle = @ptrCast(@alignCast(cell.ptr orelse return .data(Value.new.core(.ok))));
+
+        if (h.fd) |fd| fd.close(vm.runtime.io);
+        vm.runtime.alloc.free(h.path);
+        vm.runtime.alloc.destroy(h);
+        cell.ptr = null;
+
+        return .data(Value.new.core(.ok));
     }
 
     pub const @"os.stat" = statImpl(Args.string);
@@ -279,72 +293,64 @@ fn openMode(args: []const Value, vm: *VM) !OpenMode {
 
 fn open_fn(args: []const Value, vm: *VM) !HostResult {
     const raw = args[0].asString() orelse return .errType(0, "string", root.typeof(args[0], vm));
-    const expanded = expandPath(vm, vm.stringValue(raw)) catch |err| return progErr(err);
+    const expanded = expandPath(vm, vm.stringValue(raw)) catch |err| return .skill(err);
     defer vm.runtime.alloc.free(expanded);
 
     const mode = openMode(args, vm) catch return .errType(1, "{mode = :read | :write | :append}", root.typeof(args[1], vm));
 
-    switch (mode) {
-        .r => {
-            try probe(vm, expanded);
-            return .Ok(vm, try wrapFile(vm, expanded));
+    const fd = switch (mode) {
+        .r => try Dir.cwd().openFile(vm.runtime.io, expanded, .{}),
+        .w => try Dir.cwd().createFile(vm.runtime.io, expanded, .{ .truncate = true, .read = true }),
+        .a => Dir.cwd().openFile(vm.runtime.io, expanded, .{ .mode = .read_write }) catch |err| switch (err) {
+            error.FileNotFound => try Dir.cwd().createFile(vm.runtime.io, expanded, .{ .truncate = false, .read = true }),
+            else => return err,
         },
-        .w => {
-            const file = try Dir.cwd().createFile(vm.runtime.io, expanded, .{ .truncate = true });
-            defer file.close(vm.runtime.io);
-            return .Ok(vm, try wrapFile(vm, expanded));
-        },
-        .a => {
-            const file = Dir.cwd().openFile(vm.runtime.io, expanded, .{ .mode = .read_write }) catch |err| switch (err) {
-                error.FileNotFound => try Dir.cwd().createFile(vm.runtime.io, expanded, .{ .truncate = false }),
-                else => return err,
-            };
-            defer file.close(vm.runtime.io);
-            return .Ok(vm, try wrapFile(vm, expanded));
-        },
-    }
+    };
+    errdefer fd.close(vm.runtime.io);
+
+    const h = try vm.runtime.alloc.create(Handle);
+    errdefer vm.runtime.alloc.destroy(h);
+    const path = try vm.runtime.alloc.dupe(u8, expanded);
+    errdefer vm.runtime.alloc.free(path);
+    h.* = .{ .path = path, .fd = fd, .writable = mode != .r };
+
+    return .Ok(vm, try vm.ptrHandle(.file, h));
 }
 
-/// the whole file, owned by the caller
-fn readAll(vm: *VM, self: Args.table) ![]u8 {
-    const this = Value.new.table(@backingInt(self));
-    const handle = try parseFileHandle(this, vm);
-
-    const path = try vm.runtime.alloc.dupe(u8, handle.path);
-    defer vm.runtime.alloc.free(path);
+/// read the whole file
+fn readAll(vm: *VM, self: Args.resource) ![]u8 {
+    const h = try openHandle(vm, self);
+    const fd = h.fd.?;
 
     const depth = revo.vm.dispatch.gilDropForBlocking(vm);
     errdefer revo.vm.dispatch.gilTakeAfterBlocking(vm, depth);
 
-    const st = try Dir.cwd().statFile(vm.runtime.io, path, .{});
-    if (st.size > max_read_size) return error.FileTooLarge;
+    const size = try fd.length(vm.runtime.io);
+    if (size > max_read_size) return error.FileTooLarge;
 
-    const data = try Dir.cwd().readFileAlloc(
-        vm.runtime.io,
-        path,
-        vm.runtime.alloc,
-        .limited(max_read_size),
-    );
+    const data = try vm.runtime.alloc.alloc(u8, size);
+    errdefer vm.runtime.alloc.free(data);
+    const n = try fd.readPositionalAll(vm.runtime.io, data, 0);
 
     revo.vm.dispatch.gilTakeAfterBlocking(vm, depth);
-    return data;
+    return vm.runtime.alloc.realloc(data, n);
 }
 
 fn selfPath(vm: *VM, self: anytype) ![]const u8 {
     const T = @TypeOf(self);
-    if (comptime T != Args.string and T != Args.table) @compileError("fs path or handle expected");
+    if (comptime T != Args.string and T != Args.resource) @compileError("fs path or handle expected");
     if (T == Args.string) {
         return vm.stringValue(@backingInt(self));
     } else {
-        return (try parseFileHandle(Value.new.table(@backingInt(self)), vm)).path;
+        return (try openHandle(vm, self)).path;
     }
 }
 
 fn statImpl(comptime Self: type) fn (*VM, Self, Args.Optional(.bool, true)) anyerror!HostResult {
     return struct {
         fn f(vm: *VM, self: Self, follow: Args.Optional(.bool, true)) anyerror!HostResult {
-            const raw = selfPath(vm, self) catch |err| return progErr(err);
-            const expanded = expandPath(vm, raw) catch |err| return progErr(err);
+            const raw = selfPath(vm, self) catch |err| return stateErr(vm, err);
+            const expanded = expandPath(vm, raw) catch |err| return .skill(err);
             defer vm.runtime.alloc.free(expanded);
             return .Ok(vm, try statPath(vm, expanded, follow.value));
         }
@@ -354,16 +360,20 @@ fn statImpl(comptime Self: type) fn (*VM, Self, Args.Optional(.bool, true)) anye
 fn readdirImpl(comptime Self: type) fn (*VM, Self) anyerror!HostResult {
     return struct {
         fn f(vm: *VM, self: Self) anyerror!HostResult {
-            const raw = selfPath(vm, self) catch |err| return progErr(err);
-            const expanded = expandPath(vm, raw) catch |err| return progErr(err);
+            const raw = selfPath(vm, self) catch |err| return .skill(err);
+            const expanded = expandPath(vm, raw) catch |err| return .skill(err);
             defer vm.runtime.alloc.free(expanded);
             return .Ok(vm, try listDir(vm, expanded));
         }
     }.f;
 }
 
-fn progErr(err: anyerror) HostResult {
-    return .other(@errorName(err));
+/// a closed or read-only handle is a revo error btu a bad handle is a skill error
+fn stateErr(vm: *VM, err: anyerror) !HostResult {
+    return switch (err) {
+        error.Closed, error.NotWritable => HostResult.Err(vm, @errorName(err)),
+        else => .skill(err),
+    };
 }
 
 // -- [helpers] ---------------------------------------------------------------
@@ -432,35 +442,26 @@ fn statPath(vm: *VM, path: []const u8, follow: bool) !Value {
     return makeStatTable(vm, st);
 }
 
-const path_key = "__path";
 pub const max_read_size = 1024 * 1024 * 1024;
 const PermTag = @typeInfo(File.Permissions).@"enum".tag_type;
 
-const FileHandle = struct {
-    path: []const u8,
+/// what a file resource points at, `fd` is null once closed
+const Handle = struct {
+    path: []u8,
+    fd: ?File,
+    writable: bool,
 };
 
-fn wrapFile(vm: *VM, path: []const u8) !Value {
-    const file_table = try vm.tables.create();
-    try vm.putField(file_table, path_key, try vm.ownValueString(path));
-
-    const metatable = try vm.tables.create();
-    const file_module = vm.user_globals.get(revo.CoreAtoms.file.atomId()) orelse return error.FileModuleNotFound;
-    try vm.putField(metatable, "__index", file_module);
-
-    const set_result = try metatable_mod.set_meta(&.{ Value.new.table(file_table), Value.new.table(metatable) }, vm);
-    if (set_result != .ok) return error.SetMetatableFailed;
-    return Value.new.table(file_table);
+fn handleOf(vm: *VM, self: Args.resource) ?*Handle {
+    const ptr = vm.handlePtr(Value.new.resource(@backingInt(self)), .file) orelse return null;
+    return @ptrCast(@alignCast(ptr));
 }
 
-fn parseFileHandle(value: Value, vm: *VM) !FileHandle {
-    if (!value.isTable()) return error.InvalidFile;
-
-    const path_data = vm.getField(value, path_key) orelse return error.InvalidFile;
-
-    return .{
-        .path = if (path_data.asString()) |id| vm.stringValue(id) else return error.InvalidFile,
-    };
+/// the handle, or `InvalidFile` and `Closed`
+fn openHandle(vm: *VM, self: Args.resource) !*Handle {
+    const h = handleOf(vm, self) orelse return error.InvalidFile;
+    if (h.fd == null) return error.Closed;
+    return h;
 }
 
 fn kindName(kind: File.Kind) []const u8 {
@@ -536,7 +537,7 @@ test "file.write overwrites file" {
     defer alloc.free(file_path);
 
     const source = try sourceForPath(
-        \\ const f = file.open('{s}')?
+        \\ const f = file.open('{s}', {{mode = :write}})?
         \\ f:write("new value", :false)?
         \\ f:read()?
     , file_path);
@@ -556,7 +557,7 @@ test "file.write appends with flag" {
     defer alloc.free(file_path);
 
     const source = try sourceForPath(
-        \\ const f = file.open('{s}')?
+        \\ const f = file.open('{s}', {{mode = :append}})?
         \\ f:write(" world", :true)?
         \\ f:read()?
     , file_path);
@@ -692,6 +693,45 @@ test "file.open a creates missing file and keeps existing content" {
     defer alloc.free(source);
 
     try testing.topString(source, "keep");
+}
+
+test "closed handle fails every call and close twice is ok" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "c.txt", .data = "x" });
+
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", alloc);
+    defer alloc.free(dir_path);
+    const file_path = try std.Io.Dir.path.join(alloc, &.{ dir_path, "c.txt" });
+    defer alloc.free(file_path);
+
+    const source = try sourceForPath(
+        \\ const f = file.open('{s}')?
+        \\ f:close()?
+        \\ f:close()?
+        \\ match f:read() | {{:err, e}} => e | _ => :ok
+    , file_path);
+    defer alloc.free(source);
+
+    try testing.topAtom(source, "Closed");
+}
+
+test "read handle can't write" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "r.txt", .data = "x" });
+
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", alloc);
+    defer alloc.free(dir_path);
+    const file_path = try std.Io.Dir.path.join(alloc, &.{ dir_path, "r.txt" });
+    defer alloc.free(file_path);
+
+    const source = try sourceForPath(
+        \\ match file.open('{s}')?:write("y") | {{:err, e}} => e | _ => :ok
+    , file_path);
+    defer alloc.free(source);
+
+    try testing.topAtom(source, "NotWritable");
 }
 
 test "file.open missing file in r mode is FileNotFound" {
@@ -846,12 +886,6 @@ test "fs rejects tilde user paths" {
     , .Panic);
 }
 
-test "file.read on non-handle raises" {
-    try testing.expectRuntimeError(
-        \\ file.read({})
-    , .Panic);
-}
-
 test "os.mkdir with fractional permissions is a type error" {
     try testing.expectRuntimeError(
         \\ os.mkdir("/tmp/revo-fs-test-missing-12345", :false, 1.5)
@@ -925,7 +959,6 @@ const revo = @import("../root.zig");
 const Value = revo.Value;
 const VM = revo.VM;
 const testing = revo.lang.test_helpers;
-const metatable_mod = @import("metatable.zig");
 const root = @import("root.zig");
 const specs = @import("specs.zig");
 const HostResult = root.host.HostResult;

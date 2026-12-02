@@ -141,7 +141,7 @@ test "eu.rv: result types flow end to end" {
         \\ match r | {:err, e} => e | _ => :found
     , "FileNotFound");
     try t.topAtom(
-        \\ let x: {:ok, table} | {:err, any} = file.open("/tmp")
+        \\ let x: {:ok, resource} | {:err, any} = file.open("/tmp")
         \\ match x | {:ok, t} => :found | {:err, e} => e
     , "found");
 }

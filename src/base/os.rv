@@ -81,35 +81,31 @@ pub declare os = {
 #* file handles *#
 pub declare file = {
   #*
-    wrap a path in a file handle
     `{mode = :read}` is the default and opens an existing path
     `:write` creates or truncates a file
     `:append` creates or keeps one
-
-    use `file.close()` when you're done with the handle
   *#
-  open: fn(path: string, opts: file.OpenOpts?) -> !table,
+  open: fn(path: string, opts: file.OpenOpts?) -> !resource,
 
   OpenOpts: {
     ?mode: :read | :write | :append,
   },
-  #* the lines of the whole file without their line breaks *#
-  lines: fn(self: table) -> !table<string>,
+  #* the whole file's lines without line breaks *#
+  lines: fn(self: resource) -> !table<string>,
   #* the whole file *#
-  read: fn(self: table) -> !string,
+  read: fn(self: resource) -> !string,
   #*
     overwrite the file with the string or append when `append` is :true
-    `permissions` is the platform file default when omitted
+    `:read` handles can't write
   *#
-  write: fn(self: table, data: string, append: bool?, permissions: number?) -> !number,
+  write: fn(self: resource, data: string, append: bool?) -> !number,
   #*
     metadata of the file
     `follow` defaults to :true and :false leaves symlinks alone
   *#
-  stat: fn(self: table, follow: bool?) -> !os.Stat,
-  #*
-    close the file handle
-    currently a logical close for wrapper handles
-  *#
-  close: fn(self: table) -> !:ok,
+  stat: fn(self: resource, follow: bool?) -> !os.Stat,
+  #* close the file *#
+  close: fn(self: resource) -> !:ok,
+
+  __gc: fn(self: resource) -> :ok,
 }
