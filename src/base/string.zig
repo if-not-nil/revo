@@ -24,6 +24,7 @@ pub const Impl = struct {
         const str = vm.stringValue(@backingInt(self));
         const o = vm.stringValue(@backingInt(old));
         const n = vm.stringValue(@backingInt(new));
+        if (o.len == 0) return .data(try vm.adoptValueStringNoDedup(try vm.runtime.alloc.dupe(u8, str)));
         const res = try std.mem.replaceOwned(u8, vm.runtime.alloc, str, o, n);
         return .data(try vm.adoptValueStringNoDedup(res));
     }
@@ -31,6 +32,7 @@ pub const Impl = struct {
     pub fn split(vm: *VM, self: Args.string, delim: Args.string) !HostResult {
         const str = vm.stringValue(@backingInt(self));
         const d = vm.stringValue(@backingInt(delim));
+        if (d.len == 0) return chars(vm, self);
         var parts = try std.ArrayList(Value).initCapacity(vm.runtime.alloc, 10);
         defer parts.deinit(vm.runtime.alloc);
 
