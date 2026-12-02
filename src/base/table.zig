@@ -147,6 +147,14 @@ pub const Impl = struct {
         return .data(try vm.tableOfSlice(values_list.items));
     }
 
+    pub fn pairs(vm: *VM, self: Args.table) !HostResult {
+        return .data(try @import("iter.zig").tablePairs(vm, Value.new.table(@backingInt(self)), .pairs));
+    }
+
+    pub fn ipairs(vm: *VM, self: Args.table) !HostResult {
+        return .data(try @import("iter.zig").tablePairs(vm, Value.new.table(@backingInt(self)), .ipairs));
+    }
+
     pub fn copy(vm: *VM, self: Args.table) !HostResult {
         return .data(try vm.tableCopy(@backingInt(self)));
     }

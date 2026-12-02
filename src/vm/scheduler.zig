@@ -922,7 +922,7 @@ pub fn channelTimeout(self: *@This(), tables: anytype, ms: u64, now_ns: u64) !Ch
 }
 
 /// wakes a parked fiber with `value` (a {:err, :Cancelled}) and forgets hwat it waited on
-/// 
+///
 /// false when it wasn't parked
 pub fn cancelFiber(self: *@This(), fid: FiberID, value: Value) !bool {
     self.mutex.lock();

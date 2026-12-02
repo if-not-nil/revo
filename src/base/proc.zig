@@ -1,5 +1,5 @@
-const std = @import("std");
 const builtin = @import("builtin");
+const std = @import("std");
 
 const revo = @import("../root.zig");
 const Value = revo.Value;
@@ -71,7 +71,7 @@ fn wait(args: []const Value, vm: *VM) !host.HostResult {
 
     const code: f64 = switch (term) {
         .exited => |c| @floatFromInt(c),
-        .signal, .stopped => |sig| -@as(f64, @floatFromInt(@intFromEnum(sig))),
+        .signal, .stopped => |sig| -@as(f64, @floatFromInt(@backingInt(sig))),
         .unknown => -1,
     };
 
@@ -115,7 +115,7 @@ fn kill(args: []const Value, vm: *VM) !host.HostResult {
         } else if (args[1].asNumOpt()) |n| {
             const num = host.numToInt(u8, n) orelse return host.HostResult.Err(vm, "UnknownSignal");
             if (num == 0 or num > 64) return host.HostResult.Err(vm, "UnknownSignal");
-            sig = @enumFromInt(num);
+            sig = @fromBackingInt(@intCast(num));
         } else return .errType(1, "atom or number", root.typeof(args[1], vm));
     }
 

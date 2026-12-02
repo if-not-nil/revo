@@ -51,6 +51,15 @@ pub declare table = {
   #* all keys (array indices + hash keys) *#
   keys: fn<K, V>(self: table<K, V>) -> table<K>,
   values: fn<K, V>(self: table<K, V>) -> table<V>,
+  #*
+    a lazy iterator of `{key, value}` pairs, array part first
+    ```
+    iter.collect(table.pairs({5, a = 1}))   # {{0, 5}, {:a, 1}}
+    ```
+  *#
+  pairs: fn<K, V>(self: table<K, V>) -> function,
+  #* a lazy iterator of `{index, value}` pairs of the array part *#
+  ipairs: fn<T>(self: table<T>) -> function,
   #* a shallow copy *#
   copy: fn<T>(self: table<T>) -> table<T>,
   #*

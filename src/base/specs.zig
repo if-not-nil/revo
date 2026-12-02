@@ -49,6 +49,7 @@ pub const groups: []const Group = &.{
     Group.init("string", @embedFile("string.rv"), &.{@import("string.zig").impls}),
     Group.init("table", @embedFile("table.rv"), &.{@import("table.zig").impls}),
     Group.init("iter", @embedFile("iter.rv"), &.{@import("iter.zig").impls}),
+    Group.init("seq", @embedFile("seq.rv"), &.{@import("seq.zig").impls}),
     Group.init("math", @embedFile("math.rv"), &.{@import("math.zig").impls}),
     Group.init("json", @embedFile("json.rv"), &.{@import("json.zig").impls}),
     Group.init("net", @embedFile("net.rv"), &.{@import("net.zig").impls}),
@@ -894,10 +895,10 @@ pub fn registerAll(
             try vm.setMetatable(try prototype(target, vm), module_tid);
         }
 
-        // a table that misses falls through to `iter`, so that `t:map(f)` and `t:sum()` just work
+        // a table that misses falls through to `seq`, so that `t:map(f)` and `t:sum()` just work
         if (moduleTableFor(vm, .table)) |table_tid| {
-            if (vm.builtin_globals.get(try vm.internAtom("iter"))) |iter_mod| {
-                try (try vm.tables.get(table_tid)).putRawAtom(revo.CoreAtoms.__index.atomId(), iter_mod, vm);
+            if (vm.builtin_globals.get(try vm.internAtom("seq"))) |seq_mod| {
+                try (try vm.tables.get(table_tid)).putRawAtom(revo.CoreAtoms.__index.atomId(), seq_mod, vm);
             }
         }
     }

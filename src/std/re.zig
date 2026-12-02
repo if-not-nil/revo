@@ -1,14 +1,12 @@
 const mvzr = @import("vendor/mvzr.zig");
 
 const revo = @import("revo");
-const std = @import("std");
 const extension = revo.extension;
 const Value = extension.Value;
 const VM = extension.VM;
 const HostResult = extension.HostResult;
 
 const Args = extension.ArgTypes;
-const testing = revo.lang.test_helpers;
 
 pub const Impl = struct {
     pub fn compile(vm: *VM, re: Args.table, pattern: Args.string) !HostResult {

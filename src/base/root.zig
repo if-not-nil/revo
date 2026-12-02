@@ -926,6 +926,15 @@ test "array sort" {
     try testing.topNumber("{1, 5, 3}:sort(fn(a) 0 - a):at(0)", 5);
 }
 
+test "table pairs and ipairs" {
+    try testing.topNumber("iter.collect({5, 7, a = 9}:pairs()):len()", 3);
+    try testing.topNumber("iter.collect({5, 7, a = 9}:pairs()):at(2):at(1)", 9);
+    try testing.topNumber("iter.collect({5, 7, a = 9}:ipairs()):len()", 2);
+    try testing.topNumber("iter.collect({5, 7}:ipairs()):at(1):at(0)", 1);
+    try testing.topNumber("iter.collect({5, 7}:ipairs()):at(1):at(1)", 7);
+    try testing.topNumber("iter.collect(iter.take({5, 7, 9}:ipairs(), 2)):len()", 2);
+}
+
 test "array transform" {
     try testing.topNumber("{1, 2, 3}:reverse():at(0)", 3);
     try testing.topNumber("iter.sum({1, 2, 3}:unique())", 6);

@@ -47,13 +47,6 @@ pub declare iter = {
   *#
   zip: fn(first: any, second: any, rest: any...) -> function,
   #*
-  a lazy iterator of (index, value) pairs
-  ```
-  iter.collect(iter.enumerate({5, 7}))   # {{0, 5}, {1, 7}}
-  ```
-  *#
-  enumerate: fn(collection: any) -> function,
-  #*
   a lazy iterator of n-element table chunks
   ```
   iter.collect(iter.chunk({1, 2, 3, 4, 5}, 2))   # {{1, 2}, {3, 4}, {5}}

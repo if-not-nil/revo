@@ -9,14 +9,6 @@ pub const Impl = struct {
         return .data(w);
     }
 
-    pub fn enumerate(vm: *VM, obj: Args.any) !HostResult {
-        const up = (try wrapIterable(vm, obj)) orelse
-            return .errType(0, "iterable", typeof(obj, vm));
-        const it_id = try makeIterator(vm, .enumerate);
-        try putState(vm, it_id, .up, up);
-        return .data(Value.new.table(it_id));
-    }
-
     pub fn collect(vm: *VM, obj: Args.any) !HostResult {
         const st_id = toState(vm, obj) catch
             return .errType(0, "iterable", typeof(obj, vm));
@@ -192,7 +184,8 @@ const Kind = enum(usize) {
     filter,
     take,
     drop,
-    enumerate,
+    pairs,
+    ipairs,
     chunk,
     zip,
     flat_map,
@@ -332,7 +325,8 @@ fn iteratorNext(args: []const Value, vm: *VM) !HostResult {
         .filter => filterNext(table_id, vm),
         .take => takeNext(table_id, vm),
         .drop => dropNext(table_id, vm),
-        .enumerate => enumerateNext(table_id, vm),
+        .pairs => pairsNext(table_id, vm),
+        .ipairs => ipairsNext(table_id, vm),
         .chunk => chunkNext(table_id, vm),
         .zip => zipNext(table_id, vm),
         .flat_map => flatMapNext(table_id, vm),
@@ -395,7 +389,31 @@ fn dropNext(st_id: mem.TableID, vm: *VM) !HostResult {
     }
 }
 
-fn enumerateNext(st_id: mem.TableID, vm: *VM) !HostResult {
+/// a lazy `{key, value}` iterator over a table, array part first
+pub fn tablePairs(vm: *VM, t: Value, kind: enum { pairs, ipairs }) !Value {
+    const it_id = try makeIterator(vm, switch (kind) {
+        .pairs => .pairs,
+        .ipairs => .ipairs,
+    });
+    try putState(vm, it_id, .up, t);
+    return Value.new.table(it_id);
+}
+
+fn ipairsNext(st_id: mem.TableID, vm: *VM) !HostResult {
+    const st = try vm.tables.get(st_id);
+    const up = st.getRawAtom(revo.CoreAtoms.up.atomId(), vm) orelse
+        return .data(revo.Value.new.core(.done));
+    const pos_val = st.getRawAtom(revo.CoreAtoms.pos.atomId(), vm) orelse Value.new.num(0);
+    const pos = root.host.numToInt(usize, pos_val.asNumOpt().?) orelse
+        return .data(revo.Value.new.core(.done));
+    const t = vm.tables.get(up.asTable().?) catch return .data(revo.Value.new.core(.done));
+    if (pos >= t.array.items.len) return .data(revo.Value.new.core(.done));
+    const item = t.array.items[pos];
+    try (try vm.tables.get(st_id)).putRawAtom(revo.CoreAtoms.pos.atomId(), Value.new.num(@as(f64, @floatFromInt(pos + 1))), vm);
+    return .data(try vm.tableOfSlice(&[_]Value{ Value.new.num(@as(f64, @floatFromInt(pos))), item }));
+}
+
+fn pairsNext(st_id: mem.TableID, vm: *VM) !HostResult {
     var v: Value = undefined;
     var idx: Value = undefined;
     if (!try pullStep(vm, st_id, &v, &idx)) return .data(revo.Value.new.core(.done));

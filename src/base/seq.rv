@@ -1,0 +1,163 @@
+#* iter, but eager: what iter hands back lazy, seq hands back as a table *#
+pub declare seq = {
+  #*
+  each element transformed
+  an arity-2 fn receives (value, index/key)
+  ```
+  seq.map({1, 2, 3}, fn(x) x * 2)
+  ```
+  *#
+  map: fn(collection: any, fn: function) -> table,
+  #*
+  only the elements where fn is truthy
+  an arity-2 fn receives (value, index/key)
+  ```
+  seq.filter({1, 2, 3, 4}, fn(x) x > 2)
+  ```
+  *#
+  filter: fn(collection: any, fn: function) -> table,
+  #*
+  the first n elements
+  ```
+  seq.take({1, 2, 3, 4}, 2)
+  ```
+  *#
+  take: fn(collection: any, n: number) -> table,
+  #*
+  everything after the first n elements
+  ```
+  seq.drop({1, 2, 3, 4}, 2)
+  ```
+  *#
+  drop: fn(collection: any, n: number) -> table,
+  #*
+  a table of pairs, one element from each iterable
+  takes two or more, stops at the shortest
+  ```
+  seq.zip({1, 2}, {3, 4})   # {{1, 3}, {2, 4}}
+  ```
+  *#
+  zip: fn(first: any, second: any, rest: any...) -> table,
+  #*
+  n-element chunks
+  ```
+  seq.chunk({1, 2, 3, 4, 5}, 2)   # {{1, 2}, {3, 4}, {5}}
+  ```
+  *#
+  chunk: fn(collection: any, n: number) -> table,
+  #*
+  map each element to an iterable and join the results
+  ```
+  seq.flat_map({1, 2}, fn(x) {x, x * 10})   # {1, 10, 2, 20}
+  ```
+  *#
+  flat_map: fn(collection: any, fn: function) -> table,
+  #*
+  any iterable as a table (an iterator gets drained)
+  ```
+  seq.collect(iter.map({1, 2}, fn(x) x))
+  ```
+  *#
+  collect: fn(iterable: any) -> table,
+  #*
+  fold the elements using a function and an initial value
+  ```
+  seq.reduce({1, 2, 3, 4}, fn(acc, x) acc + x, 0)
+  ```
+  *#
+  reduce: fn(collection: any, fn: function, init: any) -> any,
+  #*
+  call a function on every element, for the side effects
+  an arity-2 fn receives (value, index/key)
+  ```
+  seq.each({a = 1}, fn(v, k) print(k, v))
+  ```
+  *#
+  each: fn(collection: any, fn: function) -> :ok,
+  #*
+  the first element where the function returns true
+  ```
+  seq.find({1, 2, 3, 4}, fn(x) x > 2)
+  ```
+  *#
+  find: fn(collection: any, fn: function) -> any | :nil,
+  #*
+  does the function return true for all elements?
+  ```
+  seq.all?({1, 2, 3}, fn(x) x > 0)
+  ```
+  *#
+  all?: fn(collection: any, pred: function) -> bool,
+  #*
+  does the function return true for any element?
+  ```
+  seq.any?({1, 2, 3}, fn(x) x > 2)
+  ```
+  *#
+  any?: fn(collection: any, pred: function) -> bool,
+  #*
+  the number of elements, or of those where pred is truthy
+  ```
+  seq.count({1, 2, 3, 4})
+  seq.count({1, 2, 3, 4}, fn(x) x > 2)
+  ```
+  *#
+  count: fn(collection: any, ?pred: function) -> number,
+  #*
+  join the elements into a string, with the default formatting (same as just `print`)
+  ```
+  seq.join({1, 2, 3}, ", ")   # "1, 2, 3"
+  ```
+  *#
+  join: fn(collection: any, ?sep: string) -> string,
+  #*
+  the index of the first element equal to value
+  ```
+  seq.index_of({5, 7}, 7)   # 1
+  ```
+  *#
+  index_of: fn(collection: any, value: any) -> number | :nil,
+  #*
+  one level of nested tables flattened, other elements pass thru
+  ```
+  seq.flatten({1, {2, 3}, 4})   # {1, 2, 3, 4}
+  ```
+  *#
+  flatten: fn(collection: any) -> table,
+  #*
+  the first iterable, then the next one, and so on
+  ```
+  seq.chain({1, 2}, {3})   # {1, 2, 3}
+  ```
+  *#
+  chain: fn(first: any, rest: any...) -> table,
+  #*
+  the smallest element, by key(element) when you pass one
+  ```
+  seq.min({3, 1, 2})   # 1
+  seq.min({"bb", "a"}, fn(s) len(s))   # "a"
+  ```
+  *#
+  min: fn(collection: any, ?key: function) -> any | :nil,
+  #*
+  the largest element, by key(element) if passed
+  ```
+  seq.max({3, 1, 2})   # 3
+  ```
+  *#
+  max: fn(collection: any, ?key: function) -> any | :nil,
+  #*
+  without the elements it already has
+  ```
+  seq.unique({1, 2, 1, 3})   # {1, 2, 3}
+  ```
+  *#
+  unique: fn(collection: any) -> table,
+  #*
+  sum the numeric elements and skip non-numbers
+  ```
+  seq.sum({1, 2, "x", 3})
+  ```
+  *#
+  sum: fn(collection: any) -> number,
+}
