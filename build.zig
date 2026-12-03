@@ -118,7 +118,8 @@ const Exe = struct {
     revolt_mod: *Module,
     exe_mod: *Module,
     erevo_mod: ?*Module,
-    ffi_lib: ?*Build.Step.Compile, // for tests
+    ffi_lib: ?*Build.Step.Compile, // for tests and the c lib
+    mimalloc_lib: ?*Build.Step.Compile, // for the c lib
 };
 
 fn buildOptionsMod(
@@ -270,9 +271,11 @@ fn makeExe(
     }
 
     // only linked into artifacts that reference it
+    var mimalloc_lib: ?*Build.Step.Compile = null;
     if (o.feats.mimalloc) {
         const mdep = o.mimalloc_dep orelse return error.MimallocDependencyMissing;
         const ml = try builds.mimalloc(b, o.target, o.optimize, mdep);
+        mimalloc_lib = ml;
         exe_mod.linkLibrary(ml);
         if (erevo_mod) |em| em.linkLibrary(ml);
     }
@@ -309,6 +312,7 @@ fn makeExe(
         .exe_mod = exe_mod,
         .erevo_mod = erevo_mod,
         .ffi_lib = ffi_lib,
+        .mimalloc_lib = mimalloc_lib,
     };
 }
 
@@ -465,6 +469,8 @@ pub fn build(b: *Build) !void {
     } else {
         const e = b.addExecutable(.{ .name = "revo", .root_module = exe_mod });
         const lib = b.addLibrary(.{ .name = "erevo", .root_module = erevo_mod.? });
+        lib.bundle_ubsan_rt = true;
+        lib.bundle_compiler_rt = true;
 
         if (optimize == .debug) e.lto = .none;
         e.rdynamic = true;
@@ -475,13 +481,24 @@ pub fn build(b: *Build) !void {
         }
 
         const exe_install = b.addInstallArtifact(e, .{});
-        const lib_install = b.addInstallArtifact(lib, .{});
         const header_install = b.addInstallDirectory(.{
             .source_dir = header_wf.getDirectory(),
             .install_subdir = "revo",
             .install_dir = .header,
         });
         b.getInstallStep().dependOn(&exe_install.step);
+
+        // a static lib doesnt ahve its deps
+        const merge = b.addSystemCommand(&.{
+            "sh", "-c", "out=$1; shift; { echo \"create $out\"; for a; do echo \"addlib $a\"; done; echo save; echo end; } | \"$ZIG\" ar -M", "sh",
+        });
+        merge.setEnvironmentVariable("ZIG", b.graph.zig_exe);
+        const merged = merge.addOutputFileArg("liberevo.a");
+        merge.addFileArg(lib.getEmittedBin());
+        for ([_]?*Build.Step.Compile{ exe.mimalloc_lib, exe.ffi_lib }) |dep_lib| {
+            merge.addFileArg((dep_lib orelse continue).getEmittedBin());
+        }
+        const lib_install = b.addInstallLibFile(merged, "liberevo.a");
         lib_install.step.dependOn(&header_install.step);
 
         // `std:` imports find this by walking up from the exe
