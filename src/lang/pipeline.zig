@@ -86,6 +86,15 @@ const PipelineResolver = struct {
             const path = b.edge(importer, raw) orelse return .{ .err = error.FileNotFound };
             return .{ .ok = .{ .path = path, .source = b.files.get(path).? } };
         }
+        if (revo.import_path.bundledStd(raw)) |m| {
+            const path = std.fmt.allocPrint(a, "std:{s}", .{m.name}) catch |err| return .{ .err = err };
+            return .{ .ok = .{ .path = path, .source = m.text } };
+        }
+        if (comptime revo.import_path.bundles_std) {
+            if (revo.import_path.collectionName(raw)) |c| {
+                if (std.mem.eql(u8, c, "std")) return .{ .err = error.FileNotFound };
+            }
+        }
         if (comptime revo.is_freestanding) return .{ .err = error.FileNotFound };
 
         const dir = if (std.Io.Dir.path.isAbsolute(importer))

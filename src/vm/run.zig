@@ -51,7 +51,8 @@ pub fn startModule(vm: *revo.VM, path: []const u8, opts: StartOptions) !ModuleSt
             return .{ .loading = fid },
     };
 
-    const bundled = if (vm.bundle) |b| b.files.get(path) else null;
+    const bundled = (if (vm.bundle) |b| b.files.get(path) else null) orelse
+        if (revo.import_path.bundledStdPath(path)) |m| m.text else null;
     const source = if (bundled) |text| try alloc.dupe(u8, text) else std.Io.Dir.cwd().readFileAlloc(vm.runtime.io, path, alloc, .unlimited) catch |err| {
         const reason = revo.import_path.message(err);
         if (opts.report == .print) return .{ .failed = .{ .reason = reason } };

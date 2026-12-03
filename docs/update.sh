@@ -8,7 +8,7 @@ HASH=$(git rev-parse --short HEAD)
 STDOCPATH=$WEB/content/std.html
 
 zig build
-zig build -Dtarget=wasm32-wasi -Doptimize=small
+zig build -Dtarget=wasm32-wasi -Doptimize=small -Dfeatures=bundle_std
 
 cp docs/*.md docs/*.html "$WEB/content/"
 rm "$WEB/content/README.md"

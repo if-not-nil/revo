@@ -19,6 +19,39 @@
 
 const std = @import("std");
 
+const build_options = @import("build_options");
+
+pub const bundles_std = build_options.bundle_std;
+
+pub fn bundledStd(raw: []const u8) ?Bundled {
+    if (comptime !bundles_std) return null;
+    const name = collectionName(raw) orelse return null;
+    if (!std.mem.eql(u8, name, "std")) return null;
+
+    const rest = raw[name.len + 1 ..];
+    return bundledNamed(if (std.mem.endsWith(u8, rest, ".rv")) rest[0 .. rest.len - 3] else rest);
+}
+
+pub fn bundledStdPath(path: []const u8) ?Bundled {
+    if (comptime !bundles_std) return null;
+    if (!std.mem.startsWith(u8, path, "std:")) return null;
+
+    return bundledNamed(path["std:".len..]);
+}
+
+fn bundledNamed(name: []const u8) ?Bundled {
+    for (@import("std_bundle").files) |f| {
+        if (std.mem.eql(u8, f.name, name)) return .{ .name = f.name, .text = f.text };
+    }
+    return null;
+}
+
+pub const Bundled = struct {
+    /// `x` of `std:x`
+    name: []const u8,
+    text: []const u8,
+};
+
 pub const Collection = struct {
     name: []const u8,
     dir: []const u8,

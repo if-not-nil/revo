@@ -747,9 +747,16 @@ pub fn internal_import(args: []const Value, vm: *VM) !host.HostResult {
     return awaitModule(vm, vm.stringValue(path), try revo.run.startModule(vm, vm.stringValue(path), .{}));
 }
 
+pub var static_natives: ?*const fn (name: []const u8) ?[*]const revo.callable.HostBinding = null;
+
 pub fn internal_native(args: []const Value, vm: *VM) !host.HostResult {
     const name = args[0].asString() orelse return .errType(0, "string", typeof(args[0], vm));
     const alloc = vm.runtime.alloc;
+
+    if (static_natives) |lookup| {
+        const table = lookup(vm.stringValue(name)) orelse return .errImportFailed("no such std native");
+        return nativeTable(vm, revo.ffi.hostFuncs(vm, table) catch |err| return .errImportFailed(@errorName(err)));
+    }
 
     const dir = for (vm.collections.items) |c| {
         if (std.mem.eql(u8, c.name, "std")) break c.dir;
@@ -764,7 +771,11 @@ pub fn internal_native(args: []const Value, vm: *VM) !host.HostResult {
     defer alloc.free(symbol);
 
     const fns = revo.ffi.loadHost(vm, path, symbol) catch |err| return .errImportFailed(@errorName(err));
-    defer alloc.free(fns);
+    return nativeTable(vm, fns);
+}
+
+fn nativeTable(vm: *VM, fns: []const host.HostFunc) !host.HostResult {
+    defer vm.runtime.alloc.free(fns);
 
     const t_id = try vm.tables.create();
     for (fns) |f| {

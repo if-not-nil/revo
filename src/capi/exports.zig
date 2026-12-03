@@ -460,6 +460,13 @@ pub fn loadHost(vm_ptr: *VM, lib_path: []const u8, symbol: [:0]const u8) ![]Host
             return error.NoBindings;
         };
 
+    const funcs = try hostFuncs(vm_ptr, bindings_ptr);
+    errdefer vm_ptr.runtime.alloc.free(funcs);
+    try vm_ptr.loaded_extensions.append(vm_ptr.runtime.alloc, lib);
+    return funcs;
+}
+
+pub fn hostFuncs(vm_ptr: *VM, bindings_ptr: [*]const HostBinding) ![]HostFunc {
     // process-lifetime, untracked by debug allocators (like the spec cache):
     // valid as long as the lib is loaded, which is forever
     const pa = std.heap.page_allocator;
@@ -505,6 +512,5 @@ pub fn loadHost(vm_ptr: *VM, lib_path: []const u8, symbol: [:0]const u8) ![]Host
         });
     }
 
-    try vm_ptr.loaded_extensions.append(vm_ptr.runtime.alloc, lib);
     return try registered.toOwnedSlice(vm_ptr.runtime.alloc);
 }

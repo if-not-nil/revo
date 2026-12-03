@@ -46,6 +46,8 @@ const Features = packed struct {
     mimalloc: bool = false,
     /// ~ dynamic c calls; needs a loader, exists on most OSes
     ffi: bool = false,
+    /// ~ embeds the `std` collection instead of looking for it (helps with wasm)
+    bundle_std: bool = false,
     // ~ async: requires posix threads, not available on windows/wasi/freestanding
 };
 
@@ -103,6 +105,7 @@ const ExeFeatures = struct {
     lsp: bool,
     mimalloc: bool,
     ffi: bool,
+    bundle_std: bool,
 };
 
 /// everything linked into one revo exe, for one target
@@ -128,6 +131,7 @@ fn buildOptionsMod(
         ffi: bool,
         isocline: bool,
         lsp_enabled: bool,
+        bundle_std: bool,
     },
 ) *Module {
     const opts = b.addOptions();
@@ -139,7 +143,30 @@ fn buildOptionsMod(
     opts.addOption([]const u8, "git_commit", git_commit);
     opts.addOption(bool, "lsp_enabled", o.lsp_enabled);
     opts.addOption(bool, "perf", perf);
+    opts.addOption(bool, "bundle_std", o.bundle_std);
     return opts.createModule();
+}
+
+fn stdBundleMod(b: *Build, target: Build.ResolvedTarget, optimize: std.lang.Optimize) *Module {
+    const io = b.graph.io;
+    const wf = b.addWriteFiles();
+    var gen: std.ArrayList(u8) = .empty;
+    gen.appendSlice(b.allocator, "pub const files = [_]struct { name: []const u8, text: []const u8 }{\n") catch @panic("OOM");
+
+    var dir = b.root.openDir(io, "src/std", .{ .iterate = true }) catch |err|
+        std.process.fatal("can't read src/std: {t}", .{err});
+    defer dir.close(io);
+
+    var it = dir.iterate();
+    while (it.next(io) catch |err| std.process.fatal("can't read src/std: {t}", .{err})) |entry| {
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".rv")) continue;
+        _ = wf.addCopyFile(b.path(b.fmt("src/std/{s}", .{entry.name})), entry.name);
+        gen.print(b.allocator, "    .{{ .name = \"{s}\", .text = @embedFile(\"{s}\") }},\n", .{ entry.name[0 .. entry.name.len - 3], entry.name }) catch @panic("OOM");
+    }
+    gen.appendSlice(b.allocator, "};\n") catch @panic("OOM");
+
+    const root = wf.add("root.zig", gen.items);
+    return b.createModule(.{ .root_source_file = root, .target = target, .optimize = optimize });
 }
 
 fn exeModule(
@@ -227,6 +254,14 @@ fn makeExe(
 
     exe_mod.addImport("isocline", isocline_mod);
 
+    if (o.feats.bundle_std) {
+        revo_mod.addImport("std_bundle", stdBundleMod(b, o.target, o.optimize));
+
+        const std_natives = exeModule(b, null, "src/std/root.zig", o.target, o.optimize, o.link_libc);
+        std_natives.addImport("revo", revo_mod);
+        exe_mod.addImport("revo_std", std_natives);
+    }
+
     if (o.target.result.os.tag != .freestanding and !o.target.result.cpu.arch.isWasm()) {
         revo_mod.addCSourceFiles(.{
             .root = b.path("src/vendor/dyncall/dynload"),
@@ -306,7 +341,7 @@ pub fn build(b: *Build) !void {
     if (optimize != effective_optimize)
         logger.warn("Debug mode crashes wasm64 builds; forcing ReleaseSmall for all modules", .{});
 
-    const features_str = b.option([]const u8, "features", "available: isocline, lsp, mimalloc, ffi") orelse
+    const features_str = b.option([]const u8, "features", "available: isocline, lsp, mimalloc, ffi, bundle_std") orelse
         // async is disabled on windows/wasi/freestanding (handled in src/root.zig)
         if (is_freestanding or is_wasm) "" else "lsp,isocline,mimalloc,ffi";
 
@@ -345,6 +380,7 @@ pub fn build(b: *Build) !void {
         .ffi = ffi_enabled,
         .isocline = features.isocline,
         .lsp_enabled = features.lsp,
+        .bundle_std = features.bundle_std,
     });
 
     //
@@ -376,6 +412,7 @@ pub fn build(b: *Build) !void {
             .lsp = features.lsp,
             .mimalloc = mimalloc_enabled,
             .ffi = ffi_enabled,
+            .bundle_std = features.bundle_std,
         },
         .lsp_mod = if (lsp_kit_dep) |dep| dep.module("lsp") else null,
         .mimalloc_dep = mimalloc_dep,
@@ -621,6 +658,7 @@ pub fn build(b: *Build) !void {
                 .ffi = release_ffi_enabled,
                 .isocline = release_isocline_enabled,
                 .lsp_enabled = release_lsp_enabled,
+                .bundle_std = features.bundle_std,
             });
 
             const rel_lsp_mod: ?*Module = if (release_lsp_enabled)
@@ -656,6 +694,7 @@ pub fn build(b: *Build) !void {
                     .lsp = release_lsp_enabled,
                     .mimalloc = !release_is_fs and mimalloc_enabled,
                     .ffi = release_ffi_enabled,
+                    .bundle_std = features.bundle_std,
                 },
                 .lsp_mod = rel_lsp_mod,
                 .mimalloc_dep = mimalloc_dep,

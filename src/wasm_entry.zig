@@ -1,6 +1,8 @@
 const revo = @import("revo");
 const std = @import("std");
 
+const build_options = @import("build_options");
+
 const VM = revo.VM;
 const print = revo.vm.print;
 
@@ -166,6 +168,9 @@ export fn revo_wasm_free(ptr: [*]u8, len: usize) void {
 
 export fn revo_wasm_init() bool {
     if (global_vm != null) return false;
+    if (comptime build_options.bundle_std) {
+        revo.base.static_natives = @import("revo_std").bindingsOf;
+    }
 
     const vm = wasm_alloc.create(VM) catch return false;
     vm.* = VM.init(.{

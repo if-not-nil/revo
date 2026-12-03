@@ -328,7 +328,7 @@ fn readAll(vm: *VM, self: Args.resource) ![]u8 {
     const size = try fd.length(vm.runtime.io);
     if (size > max_read_size) return error.FileTooLarge;
 
-    const data = try vm.runtime.alloc.alloc(u8, size);
+    const data = try vm.runtime.alloc.alloc(u8, @intCast(size));
     errdefer vm.runtime.alloc.free(data);
     const n = try fd.readPositionalAll(vm.runtime.io, data, 0);
 
