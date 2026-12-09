@@ -7,6 +7,7 @@ license = "MIT"
 repository = "https://github.com/if-not-nil/revo"
 readme = "README.md"
 keywords = ["bindings", "ffi", "scripting", "embedding", "revo"]
+include = ["src/**", "examples/**", "build.rs", "README.md", "vendor/**"]
 
 [build-dependencies]
 bindgen = "0.73.2"

@@ -2,10 +2,15 @@
 name = "revo"
 version = "0.1.0"
 edition = "2024"
+description = "revo for rust"
+license = "MIT"
+repository = "https://github.com/if-not-nil/revo"
+readme = "../revo-sys/README.md"
+keywords = ["scripting", "embedding", "revo", "language"]
 
 [dependencies]
-revo-sys = { path = "../revo-sys" }
-revo-macros = { path = "../revo-macros", optional = true }
+revo-sys = { path = "../revo-sys", version = "0.1.0" }
+revo-macros = { path = "../revo-macros", version = "0.1.0", optional = true }
 
 [features]
 default = ["macros"]

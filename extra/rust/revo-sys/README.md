@@ -4,17 +4,15 @@ embed revo in rust, or expose rust to revo
 
 ## requirements
 
-- zig >= 0.17.0 (`build.rs` checks; it builds `liberevo` out of the repo root)
+- zig >= 0.17.0 (`build.rs` checks; it builds `liberevo` from the bundled zig sources)
 - libclang (bindgen needs it)
 - a one thread
 
 ## use as a dependency
 
-when you have revo cloned locally into `./revo`:
-
 ```toml
 [dependencies]
-revo-sys = { path = "../revo/extra/rust" }
+revo = "0.1"
 ```
 
 `cargo build` runs `zig build lib` for you, then links the static lib
@@ -27,7 +25,7 @@ full runnable version in `examples/high-level.rs`
 (`cargo run --example high-level`), edge cases in `tests/api.rs`.
 
 ```rust
-use revo_sys::{Value, Program, Table, VM};
+use revo::{Value, Program, Table, VM};
 
 let mut vm = VM::new();
 
@@ -74,7 +72,7 @@ this still needs much more work, especially by someone who can work proc macros
 
 ```rust
 use std::ffi::*;
-use revo_sys::ffi::*;
+use revo::revo_sys::*;
 
 extern "C" fn hi(_vm: *mut c_void, _argc: usize, _argv: *mut RevoValue, out: *mut RevoValue) {
     unsafe {

@@ -2,12 +2,14 @@
 name = "revo-macros"
 version = "0.1.0"
 edition = "2024"
+description = "macros for the revo crate"
+license = "MIT"
+repository = "https://github.com/if-not-nil/revo"
 
 [lib]
 proc-macro = true
 
 [dependencies]
 quote = "1.0.47"
-syn = { version = "3.0.6", features = ["full"] }
-revo-sys = { path = "../revo-sys" }
+syn = { version = "3.0.6", features = ["full", "extra-traits"] }
 proc-macro2 = "1.0.107"
