@@ -283,6 +283,7 @@ test {
     _ = @import("./import_path.zig");
     _ = @import("./diff.zig");
     _ = @import("./base/ffi.zig");
+    _ = @import("./base/fs.zig");
     _ = @import("./base/host.zig");
     _ = @import("./base/specs.zig");
 }

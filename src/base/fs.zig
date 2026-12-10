@@ -225,13 +225,22 @@ pub const Impl = struct {
         const depth = revo.vm.dispatch.gilDropForBlocking(vm);
         errdefer revo.vm.dispatch.gilTakeAfterBlocking(vm, depth);
 
-        var at: u64 = 0;
-        if (append.value) {
-            at = try fd.length(vm.runtime.io);
-        } else {
-            try fd.setLength(vm.runtime.io, 0);
-        }
-        try fd.writePositionalAll(vm.runtime.io, text, at);
+        // a tty or a pipe cant be truncated or seeked so we can give give it bytes instead
+        const stream = blk: {
+            var at: u64 = 0;
+            if (append.value) {
+                at = try fd.length(vm.runtime.io);
+            } else fd.setLength(vm.runtime.io, 0) catch |err| switch (err) {
+                error.NonResizable => break :blk true,
+                else => return err,
+            };
+            fd.writePositionalAll(vm.runtime.io, text, at) catch |err| switch (err) {
+                error.Unseekable => break :blk true,
+                else => return err,
+            };
+            break :blk false;
+        };
+        if (stream) try fd.writeStreamingAll(vm.runtime.io, text);
 
         revo.vm.dispatch.gilTakeAfterBlocking(vm, depth);
 
